@@ -1,0 +1,538 @@
+"""grokwire command line. Approval is the default; auto posting is opt-in."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from grokwire import TAGLINE
+from grokwire.breaking import pull_once, render_alert, story_from_alert
+from grokwire.config import AppConfig, load_config, posting_label, write_default_config
+from grokwire.digest import build_digest, digest_from_fixture
+from grokwire.dotenv import load_dotenv
+from grokwire.errors import ConfigError, EditorAbort, GrokError
+from grokwire.grok import DEFAULT_MODEL, GrokClient
+from grokwire.http import urllib_transport
+from grokwire.recap import build_thread, grok_rewriter, load_week, polish_thread
+from grokwire.render import render_html, render_markdown, render_terminal
+from grokwire.sources import collect_sources
+from grokwire.stock import fetch_stock
+from grokwire.store import QueueItem, StateStore
+from grokwire.xpost.client import credentials_from_env, post_tweet
+from grokwire.xpost.workflow import (
+    approve_item,
+    draft_stories,
+    edit_in_editor,
+    format_queue,
+    join_thread,
+    resolve_mode,
+    set_status,
+)
+
+_POSTING_HELP = (
+    "Default mode is approve: drafts go to a queue and nothing is posted "
+    "until you edit and confirm. --dry-run only prints. --auto posts without the queue."
+)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="grokwire", description=TAGLINE)
+    parser.add_argument("--state-dir", default=os.environ.get("GROKWIRE_STATE_DIR", ".grokwire"))
+    parser.add_argument("--config", default=None)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    digest = sub.add_parser("digest", help="build today's brief")
+    digest.add_argument("--md", help="write Markdown to this path")
+    digest.add_argument("--html", help="write a static HTML page to this path")
+    digest.add_argument("--fixture", help="render a saved sample instead of calling the API")
+    digest.add_argument("--model", default=None)
+    digest.add_argument("--no-sources", action="store_true")
+    digest.add_argument("--no-search", action="store_true")
+    digest.add_argument("--no-x-search", action="store_true")
+    digest.add_argument("--no-archive", action="store_true")
+    digest.add_argument("--no-color", action="store_true")
+    digest.add_argument("--verbose", action="store_true")
+    digest.set_defaults(func=cmd_digest)
+
+    watch = sub.add_parser("watch", help="poll sources and score breaking items")
+    watch.add_argument("--once", action="store_true", help="poll one time and exit")
+    watch.add_argument("--interval", type=int, default=None)
+    watch.add_argument("--min-score", type=int, default=None)
+    watch.add_argument("--dry-run", action="store_true")
+    watch.add_argument("--auto", action="store_true")
+    watch.add_argument("--no-queue", action="store_true", help="print alerts only; do not draft posts")
+    watch.add_argument("--include-rumors", action="store_true")
+    watch.set_defaults(func=cmd_watch)
+
+    feeds = sub.add_parser("feeds", help="print the configured source list")
+    feeds.set_defaults(func=cmd_feeds)
+
+    config = sub.add_parser("config", help="write grokwire.config.json")
+    config_sub = config.add_subparsers(dest="config_cmd", required=True)
+    init = config_sub.add_parser("init", help="write the default config if it does not exist")
+    init.add_argument("--path", default="grokwire.config.json")
+    init.set_defaults(func=cmd_config_init)
+
+    post = sub.add_parser("post", help="draft and approve posts", description=_POSTING_HELP)
+    post_sub = post.add_subparsers(dest="post_cmd", required=True)
+
+    listing = post_sub.add_parser("list", help="show the approval queue")
+    listing.set_defaults(func=cmd_post_list)
+
+    review = post_sub.add_parser("review", help="walk pending posts: edit, approve, reject, or skip")
+    review.add_argument("--yes", action="store_true")
+    review.set_defaults(func=cmd_post_review)
+
+    approve = post_sub.add_parser("approve", help="edit one queued post, re-check it, then post")
+    approve.add_argument("id")
+    approve.add_argument("--text", default=None, help="use this text instead of opening an editor")
+    approve.add_argument("--keep", action="store_true", help="approve the draft as queued, after the checks")
+    approve.add_argument("--editor", default=None)
+    approve.add_argument("--yes", action="store_true", help="post after a passing check without a second prompt")
+    approve.set_defaults(func=cmd_post_approve)
+
+    reject = post_sub.add_parser("reject", help="drop a queued post")
+    reject.add_argument("id")
+    reject.set_defaults(func=lambda args: _status_cmd(args, "rejected"))
+
+    skip = post_sub.add_parser("skip", help="set a queued post aside without posting")
+    skip.add_argument("id")
+    skip.set_defaults(func=lambda args: _status_cmd(args, "skipped"))
+
+    restore = post_sub.add_parser("restore", help="put a skipped post back in the queue")
+    restore.add_argument("id")
+    restore.set_defaults(func=lambda args: _status_cmd(args, "pending"))
+
+    draft = post_sub.add_parser("draft", help="draft posts from the latest brief")
+    draft.add_argument("--dry-run", action="store_true")
+    draft.add_argument("--auto", action="store_true")
+    draft.add_argument("--include-rumors", action="store_true")
+    draft.add_argument("--limit", type=int, default=5)
+    draft.add_argument("--no-grok", action="store_true", help="use the template instead of asking Grok to word the post")
+    draft.set_defaults(func=cmd_post_draft)
+
+    recap = sub.add_parser("recap", help="weekly thread from archived briefs (dry-run unless you say otherwise)")
+    recap.add_argument("--days", type=int, default=7)
+    recap.add_argument("--queue", action="store_true", help="add the thread to the approval queue")
+    recap.add_argument("--auto", action="store_true", help="post the thread now; opt-in")
+    recap.add_argument("--polish", action="store_true", help="ask Grok to tighten wording; rejected if a source link disappears")
+    recap.set_defaults(func=cmd_recap)
+    return parser
+
+
+def _state(args) -> StateStore:
+    return StateStore(Path(args.state_dir))
+
+
+def _config(args) -> AppConfig:
+    path = Path(args.config) if args.config else None
+    return load_config(path)
+
+
+def _write(path: str | None, text: str) -> None:
+    if not path:
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
+def cmd_digest(args) -> int:
+    if args.fixture:
+        digest = digest_from_fixture(args.fixture)
+    else:
+        config = _config(args)
+        model = args.model or os.environ.get("XAI_MODEL") or DEFAULT_MODEL
+        client = GrokClient(
+            os.environ.get("XAI_API_KEY", ""),
+            model=model,
+            base_url=os.environ.get("XAI_BASE_URL") or "https://api.x.ai/v1",
+        )
+        if args.no_sources:
+            items, notes = [], []
+        else:
+            items, notes = collect_sources(
+                config,
+                urllib_transport,
+                youtube_key=os.environ.get("YOUTUBE_API_KEY", ""),
+            )
+        stock = fetch_stock(urllib_transport)
+        digest = build_digest(
+            config,
+            client,
+            source_items=items,
+            source_notes=notes,
+            stock=stock,
+            search=not args.no_search,
+            x_search=not args.no_x_search,
+        )
+        if not args.no_archive:
+            _state(args).archive_digest(digest)
+    color = sys.stdout.isatty() and not args.no_color
+    print(render_terminal(digest, color=color))
+    _write(args.md, render_markdown(digest))
+    _write(args.html, render_html(digest))
+    if args.verbose:
+        for line in digest.dropped:
+            print(line, file=sys.stderr)
+    return 0
+
+
+def _mode_from_flags(args) -> str:
+    explicit = None
+    if getattr(args, "auto", False) and getattr(args, "dry_run", False):
+        raise ConfigError("choose only one of --auto and --dry-run")
+    if getattr(args, "auto", False):
+        explicit = "auto"
+    elif getattr(args, "dry_run", False):
+        explicit = "dry-run"
+    return resolve_mode(explicit, os.environ.get("GROKWIRE_POST_MODE"))
+
+
+def _poster():
+    credentials = credentials_from_env()
+
+    def poster(text: str) -> str:
+        return post_tweet(text, credentials)
+
+    return poster
+
+
+def _maybe_client(skip: bool):
+    if skip:
+        return None
+    key = os.environ.get("XAI_API_KEY", "").strip()
+    if not key:
+        return None
+    return GrokClient(
+        key,
+        model=os.environ.get("XAI_MODEL") or DEFAULT_MODEL,
+        base_url=os.environ.get("XAI_BASE_URL") or "https://api.x.ai/v1",
+    )
+
+
+def cmd_watch(args) -> int:
+    config = _config(args)
+    mode = _mode_from_flags(args)
+    store = _state(args)
+    interval = args.interval or config.watch.interval_seconds
+    client = _maybe_client(False)
+
+    def once() -> None:
+        items, notes = collect_sources(
+            config,
+            urllib_transport,
+            youtube_key=os.environ.get("YOUTUBE_API_KEY", ""),
+        )
+        for note in notes:
+            print(note, file=sys.stderr)
+        stock = fetch_stock(urllib_transport)
+        alerts, seen = pull_once(
+            config,
+            items,
+            stock,
+            store.seen(),
+            client=client,
+            min_score=args.min_score,
+        )
+        store.mark_seen(seen)
+        if not alerts:
+            print("No breaking items at the threshold.")
+            return
+        for alert in alerts:
+            print(render_alert(alert))
+            print()
+        if args.no_queue:
+            return
+        messages = draft_stories(
+            [story_from_alert(alert) for alert in alerts],
+            mode=mode,
+            store=store,
+            posting=config.posting,
+            client=client,
+            poster=_poster() if mode == "auto" else None,
+            include_rumors=args.include_rumors,
+            limit=8,
+        )
+        for message in messages:
+            print(message)
+
+    once()
+    if args.once:
+        return 0
+    while True:
+        time.sleep(interval)
+        once()
+
+
+def cmd_feeds(args) -> int:
+    config = _config(args)
+    print("RSS")
+    for feed in config.feeds:
+        print(f"  {feed.region:<16} {feed.language:<6} {feed.name}  {feed.url}")
+    print("Reddit")
+    for subreddit in config.subreddits:
+        print(f"  r/{subreddit}")
+    print("YouTube")
+    for channel in config.channels:
+        marker = "official" if channel.official else "unofficial"
+        ident = channel.channel_id or f"@{channel.handle}"
+        print(f"  {channel.region:<16} {marker:<12} {channel.name}  {ident}")
+    return 0
+
+
+def cmd_config_init(args) -> int:
+    write_default_config(Path(args.path))
+    print(f"Wrote {args.path}")
+    return 0
+
+
+def cmd_post_list(args) -> int:
+    print(f"Queue for {posting_label(_config(args).posting)}")
+    print(format_queue(_state(args).load_queue()))
+    return 0
+
+
+def _status_cmd(args, status: str) -> int:
+    print(set_status(_state(args), args.id, status))
+    return 0
+
+
+def _confirm(args, text: str) -> bool:
+    if args.yes:
+        return True
+    if not sys.stdin.isatty():
+        print("not posted: pass --yes after you review, or run this in a terminal", file=sys.stderr)
+        return False
+    print(text)
+    answer = input("Post this? [y/N] ").strip().lower()
+    return answer == "y"
+
+
+def cmd_post_approve(args) -> int:
+    config = _config(args)
+    if args.text is not None and args.keep:
+        raise ConfigError("pass only one of --text and --keep")
+
+    def editor(current: str) -> str:
+        if args.text is not None:
+            return args.text
+        if args.keep:
+            return current
+        return edit_in_editor(current, args.editor)
+
+    result = approve_item(
+        _state(args),
+        args.id,
+        editor,
+        _poster(),
+        config.posting,
+        confirm=lambda text: _confirm(args, text),
+    )
+    print(result)
+    return 0 if result.startswith("posted") else 1
+
+
+def cmd_post_review(args) -> int:
+    config = _config(args)
+    store = _state(args)
+    pending = [item for item in store.load_queue() if item.status == "pending"]
+    if not pending:
+        print("No posts waiting for approval.")
+        return 0
+    for item in pending:
+        while True:
+            print(format_queue([item]))
+            print(item.text)
+            print("[a]pprove as written  [e]dit  [r]eject  [s]kip  [q]uit")
+            try:
+                choice = input("> ").strip().lower()
+            except EOFError:
+                return 0
+            if choice in {"q", "quit"}:
+                return 0
+            if choice in {"s", "skip"}:
+                print(set_status(store, item.id, "skipped"))
+                break
+            if choice in {"r", "reject"}:
+                print(set_status(store, item.id, "rejected"))
+                break
+            if choice in {"a", "approve", "e", "edit"}:
+
+                def editor(current: str, choice=choice) -> str:
+                    if choice in {"e", "edit"}:
+                        return edit_in_editor(current)
+                    return current
+
+                result = approve_item(
+                    store,
+                    item.id,
+                    editor,
+                    _poster(),
+                    config.posting,
+                    confirm=lambda text: _confirm(args, text),
+                )
+                print(result)
+                if result.startswith("posted") or result.startswith("not posted: left"):
+                    break
+                continue
+            print("Choose a, e, r, s, or q.")
+    return 0
+
+
+def cmd_post_draft(args) -> int:
+    config = _config(args)
+    store = _state(args)
+    digest = store.latest_digest()
+    if digest is None:
+        raise ConfigError("no archived brief yet. Run grokwire digest first.")
+    mode = _mode_from_flags(args)
+    messages = draft_stories(
+        digest.stories(),
+        mode=mode,
+        store=store,
+        posting=config.posting,
+        client=_maybe_client(args.no_grok),
+        poster=_poster() if mode == "auto" else None,
+        include_rumors=args.include_rumors,
+        limit=args.limit,
+    )
+    for message in messages:
+        print(message)
+    if mode == "approve":
+        print(f"Nothing was posted to {posting_label(config.posting)}.")
+        print("Review the queue with: grokwire post list")
+        print(f"Approve with an edit: grokwire post approve ID")
+    return 0
+
+
+def _queue_thread(store: StateStore, posts, when: datetime) -> QueueItem:
+    created = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+    identity = "thread:" + created
+    thread = []
+    for index, post in enumerate(posts):
+        part_identity = post.identity or f"{identity}:{index}"
+        thread.append(
+            {
+                "text": post.text,
+                "kind": post.kind,
+                "url": post.url,
+                "identity": part_identity,
+            }
+        )
+    item = QueueItem(
+        id=identity.replace(":", "")[-8:],
+        status="pending",
+        text=join_thread([post.text for post in posts]),
+        url=next((post.url for post in posts if post.url), ""),
+        credit="",
+        headline=f"Weekly thread {posts[0].text[:48]}",
+        region="global",
+        created_at=created,
+        kind="thread",
+        thread=thread,
+        identity=identity,
+    )
+    items = store.load_queue()
+    taken = {entry.id for entry in items}
+    if item.id in taken:
+        item.id = (item.id + created[-4:])[:12]
+    items.append(item)
+    store.save_queue(items)
+    return item
+
+
+def cmd_recap(args) -> int:
+    if args.queue and args.auto:
+        raise ConfigError("choose only one of --queue and --auto")
+    store = _state(args)
+    digests = load_week(store, days=args.days)
+    posts = build_thread(digests)
+    if not posts:
+        raise ConfigError("no archived briefs in that window. Run grokwire digest during the week first.")
+    if args.polish:
+        client = _maybe_client(False)
+        if client is None:
+            print("Polish skipped: XAI_API_KEY is not set. Showing the sourced thread.", file=sys.stderr)
+        else:
+            posts = polish_thread(posts, grok_rewriter(client))
+    for post in posts:
+        print(post.text)
+        print("---")
+    if not args.queue and not args.auto:
+        print("Dry run. Nothing was queued or posted. Use --queue to send the thread for approval.")
+        return 0
+    if args.queue:
+        item = _queue_thread(store, posts, datetime.now(timezone.utc))
+        print(f"Queued {item.id}. Edit and approve with: grokwire post approve {item.id}")
+        return 0
+    config = _config(args)
+    poster = _poster()
+    when = datetime.now(timezone.utc)
+    for post in posts:
+        identity = post.identity or f"recap:{post.kind}:{normalize_piece(post.text)}"
+        from grokwire.xpost.workflow import _commit_text
+
+        result = _commit_text(
+            post.text,
+            url=post.url,
+            identity=identity,
+            poster=poster,
+            store=store,
+            posting=config.posting,
+            mode="auto",
+            when=when,
+        )
+        print(result)
+        if not result.startswith("posted"):
+            return 1
+        when = datetime.now(timezone.utc)
+    return 0
+
+
+def normalize_piece(text: str) -> str:
+    return " ".join(text.split())[:40]
+
+
+def _hoist_globals(argv: list[str]) -> list[str]:
+    """Let --state-dir and --config sit before or after the subcommand."""
+    flags = {"--state-dir", "--config"}
+    pulled: list[str] = []
+    rest: list[str] = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token in flags and index + 1 < len(argv):
+            pulled.extend((token, argv[index + 1]))
+            index += 2
+            continue
+        rest.append(token)
+        index += 1
+    return pulled + rest
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
+    parser = _parser()
+    if argv is None:
+        argv = sys.argv[1:]
+    args = parser.parse_args(_hoist_globals(list(argv)))
+    try:
+        return args.func(args)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except (GrokError, EditorAbort) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nstopped", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

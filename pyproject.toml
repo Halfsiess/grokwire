@@ -1,0 +1,21 @@
+[project]
+name = "grokwire"
+version = "0.1.0"
+description = "Worldwide Tesla, SpaceX, xAI, Neuralink & Boring Company news, powered by Grok."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.urls]
+Homepage = "https://origin.cursor.com/git/christopher-long/tmp-76ae43602e8d91c6"
+
+[project.scripts]
+grokwire = "grokwire.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

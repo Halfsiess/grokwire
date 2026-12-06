@@ -1,0 +1,9 @@
+{
+  "posting": {
+    "mode": "approve",
+    "account": "GrokWire",
+    "run_by": "halfintelligens",
+    "daily_cap": 12,
+    "min_seconds_between_posts": 120
+  }
+}

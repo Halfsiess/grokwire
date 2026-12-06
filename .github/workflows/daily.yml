@@ -1,0 +1,46 @@
+name: GrokWire daily digest
+
+# Publishes a static page. It does not post to X.
+# GitHub may delay the schedule. You can also run it by hand from the Actions tab.
+on:
+  schedule:
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: grokwire-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e .
+      - name: Build the brief
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: grokwire digest --html site/index.html --md site/digest.md --no-color
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4

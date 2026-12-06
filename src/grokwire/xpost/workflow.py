@@ -1,0 +1,354 @@
+"""The approval queue.
+
+Nothing is posted until a check passes: 280 weighted characters, a "via"
+credit, and the original source link still in the text. Auto mode is opt-in.
+The interval limit applies to auto mode. The daily cap applies to every post.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shlex
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from grokwire.config import PostingConfig
+from grokwire.errors import ConfigError, EditorAbort
+from grokwire.models import Story
+from grokwire.store import QueueItem, StateStore
+from grokwire.textutil import check_post, sanitize, weighted_length
+from grokwire.urls import normalize_url
+from grokwire.xpost.compose import compose_story, credit_for_name
+
+MODES = ("approve", "dry-run", "auto")
+
+
+def resolve_mode(explicit: str | None = None, env: str | None = None) -> str:
+    if explicit:
+        mode = explicit
+    elif env:
+        mode = env.strip().lower()
+    else:
+        mode = "approve"
+    if mode not in MODES:
+        raise ConfigError("posting mode must be approve, dry-run, or auto")
+    return mode
+
+
+def story_identity(story: Story) -> str:
+    return story.identity or normalize_url(story.url)
+
+
+def _new_id(identity: str, created: str, taken: set[str]) -> str:
+    digest = hashlib.sha256(f"{identity}|{created}".encode("utf-8")).hexdigest()
+    for size in (8, 12, 16):
+        candidate = digest[:size]
+        if candidate not in taken:
+            return candidate
+    return digest[:20]
+
+
+def tracked(items: list[QueueItem], identity: str, headline: str) -> bool:
+    from grokwire.urls import titles_similar
+
+    for item in items:
+        if (item.identity or normalize_url(item.url)) == identity:
+            return True
+        if item.headline and titles_similar(item.headline, headline):
+            return True
+    return False
+
+
+def draft_stories(
+    stories: list[Story],
+    *,
+    mode: str,
+    store: StateStore,
+    posting: PostingConfig,
+    client=None,
+    poster=None,
+    when: datetime | None = None,
+    include_rumors: bool = False,
+    limit: int = 5,
+) -> list[str]:
+    when = when or datetime.now(timezone.utc)
+    queue = store.load_queue()
+    posted = store.posted_identities()
+    messages: list[str] = []
+    drafted = 0
+    for story in stories:
+        if drafted >= limit:
+            break
+        if story.confidence == "rumor" and not include_rumors:
+            continue
+        identity = story_identity(story)
+        if not identity:
+            continue
+        if identity in posted or tracked(queue, identity, story.headline):
+            messages.append(f"already tracked: {story.headline}")
+            continue
+        text = compose_story(story, client)
+        problem = check_post(text, story.url)
+        if problem:
+            messages.append(f"could not draft {story.headline}: {problem}")
+            continue
+        credit = credit_for_name(story.source)
+        if mode == "dry-run":
+            messages.append(text)
+            drafted += 1
+            continue
+        if mode == "approve":
+            created = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+            item = QueueItem(
+                id=_new_id(identity, created, {entry.id for entry in queue}),
+                status="pending",
+                text=text,
+                url=story.url,
+                credit=credit,
+                headline=story.headline,
+                region=story.region,
+                created_at=created,
+                identity=identity,
+            )
+            queue.append(item)
+            messages.append(f"queued {item.id}: {story.headline}")
+            drafted += 1
+            continue
+        result = _commit_text(
+            text,
+            url=story.url,
+            identity=identity,
+            poster=poster,
+            store=store,
+            posting=posting,
+            mode="auto",
+            when=when,
+        )
+        messages.append(result)
+        drafted += 1
+    if mode == "approve":
+        store.save_queue(queue)
+    if drafted == 0 and not messages:
+        messages.append("nothing new to draft")
+    return messages
+
+
+def _commit_text(
+    text: str,
+    *,
+    url: str,
+    identity: str,
+    poster,
+    store: StateStore,
+    posting: PostingConfig,
+    mode: str,
+    when: datetime,
+) -> str:
+    if poster is None:
+        raise ConfigError("no X client is configured")
+    if store.already_posted(identity):
+        return "not posted: this story was already posted"
+    block = store.block_reason(
+        when,
+        mode=mode,
+        daily_cap=posting.daily_cap,
+        min_seconds=posting.min_seconds_between_posts,
+    )
+    if block:
+        return f"not posted: {block}"
+    tweet_id = poster(text)
+    store.record_post(identity, url, text, str(tweet_id), when)
+    return f"posted {tweet_id}"
+
+
+def find_item(items: list[QueueItem], item_id: str) -> QueueItem:
+    for item in items:
+        if item.id == item_id:
+            return item
+    raise ConfigError(f"no queued post with id {item_id}")
+
+
+def set_status(store: StateStore, item_id: str, status: str) -> str:
+    items = store.load_queue()
+    item = find_item(items, item_id)
+    if item.status == "posted":
+        return f"{item_id} was already posted"
+    item.status = status
+    store.save_queue(items)
+    return f"{status} {item_id}"
+
+
+def approve_item(
+    store: StateStore,
+    item_id: str,
+    editor,
+    poster,
+    posting: PostingConfig,
+    *,
+    confirm,
+    when: datetime | None = None,
+) -> str:
+    """Edit, re-check, then post. A failed check leaves the item pending."""
+    when = when or datetime.now(timezone.utc)
+    items = store.load_queue()
+    item = find_item(items, item_id)
+    if item.status != "pending":
+        return f"{item_id} is {item.status}, not pending"
+    try:
+        edited = editor(item.text if item.kind == "story" else item.text)
+    except EditorAbort as exc:
+        return f"not posted: {exc}"
+    edited = (edited or "").strip("\n")
+    if item.kind == "thread":
+        return _approve_thread(store, items, item, edited, poster, posting, confirm, when)
+    problem = check_post(edited, item.url)
+    if problem:
+        return f"not posted: {problem}"
+    if not confirm(edited):
+        return "not posted: left in the queue"
+    result = _commit_text(
+        edited,
+        url=item.url,
+        identity=item.identity or normalize_url(item.url),
+        poster=poster,
+        store=store,
+        posting=posting,
+        mode="approve",
+        when=when,
+    )
+    if result.startswith("posted"):
+        item.text = edited
+        item.status = "posted"
+        item.error = ""
+        store.save_queue(items)
+    else:
+        item.error = result
+        store.save_queue(items)
+    return result
+
+
+def _approve_thread(store, items, item, edited, poster, posting, confirm, when) -> str:
+    parts = split_thread(edited)
+    metas = item.thread or []
+    problem = check_thread(parts, metas)
+    if problem:
+        return f"not posted: {problem}"
+    if not confirm(edited):
+        return "not posted: left in the queue"
+    start = item.posted_count
+    for index, text in enumerate(parts):
+        if index < start:
+            continue
+        meta = metas[index]
+        result = _commit_text(
+            text,
+            url=str(meta.get("url") or ""),
+            identity=str(meta.get("identity") or normalize_url(str(meta.get("url") or "")) or f"thread:{item.id}:{index}"),
+            poster=poster,
+            store=store,
+            posting=posting,
+            mode="approve",
+            when=when,
+        )
+        if not result.startswith("posted"):
+            item.posted_count = index
+            item.error = result
+            item.text = join_thread(parts)
+            store.save_queue(items)
+            return result
+        item.posted_count = index + 1
+        store.save_queue(items)
+    item.text = join_thread(parts)
+    item.status = "posted"
+    item.error = ""
+    store.save_queue(items)
+    return "posted thread"
+
+
+def split_thread(text: str) -> list[str]:
+    return [part.strip("\n") for part in (text or "").split("\n---\n")]
+
+
+def join_thread(parts: list[str]) -> str:
+    return "\n---\n".join(parts)
+
+
+def check_thread(parts: list[str], metas: list[dict]) -> str | None:
+    if len(parts) != len(metas):
+        return "keep the same number of posts, separated by a line containing only ---"
+    known = set()
+    for meta in metas:
+        url = str(meta.get("url") or "")
+        if url:
+            known.add(normalize_url(url))
+    for text, meta in zip(parts, metas):
+        if weighted_length(text) > 280:
+            return f"over the 280-character limit ({weighted_length(text)})"
+        kind = str(meta.get("kind") or "story")
+        if kind == "story":
+            problem = check_post(text, str(meta.get("url") or ""))
+            if problem:
+                return problem
+        else:
+            from grokwire.urls import extract_urls
+
+            for url in extract_urls(text):
+                if normalize_url(url) not in known:
+                    return "a framing post contains a link that was not in the recap"
+    return None
+
+
+def format_queue(items: list[QueueItem]) -> str:
+    if not items:
+        return "Queue is empty."
+    lines = []
+    for item in items:
+        length = weighted_length(item.text)
+        preview = sanitize(item.headline or item.text).replace("\n", " ")
+        if len(preview) > 72:
+            preview = preview[:71] + "…"
+        lines.append(f"{item.id}  {item.status:<9} {length:>3}/280  {preview}")
+    return "\n".join(lines)
+
+
+def edit_in_editor(text: str, program: str | None = None) -> str:
+    command = program or os.environ.get("EDITOR") or os.environ.get("VISUAL")
+    if not command:
+        if os.isatty(0):
+            return edit_inline(text)
+        raise EditorAbort("set EDITOR, or pass --text / --keep. Refusing to post with no edit step.")
+    path = ""
+    try:
+        with tempfile.NamedTemporaryFile("w+", suffix=".txt", delete=False, encoding="utf-8") as handle:
+            handle.write(text)
+            path = handle.name
+        result = subprocess.run(shlex.split(command) + [path], check=False)
+        if result.returncode != 0:
+            raise EditorAbort(f"editor exited {result.returncode}")
+        return Path(path).read_text(encoding="utf-8")
+    finally:
+        if path:
+            Path(path).unlink(missing_ok=True)
+
+
+def edit_inline(text: str) -> str:
+    print(text)
+    print("Type the post you want. End with a line that is only a period.")
+    print("A single period keeps the draft. A line that is only 'abort' cancels.")
+    lines = []
+    while True:
+        try:
+            line = input()
+        except EOFError as exc:
+            raise EditorAbort("edit cancelled") from exc
+        if line == ".":
+            break
+        if line == "abort" and not lines:
+            raise EditorAbort("edit cancelled")
+        lines.append(line)
+    if not lines:
+        return text
+    return "\n".join(lines)

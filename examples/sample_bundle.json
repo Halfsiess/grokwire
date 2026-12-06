@@ -1,0 +1,208 @@
+{
+  "citations": [
+    "https://www.tesla.com/support/fsd",
+    "https://36kr.com/",
+    "https://www.euronews.com/",
+    "https://www.tesla.com/AI",
+    "https://www.tesla.com/cybercab",
+    "https://www.spacex.com/",
+    "https://www.arabnews.com/",
+    "https://www.japantimes.co.jp/",
+    "https://x.ai/",
+    "https://www.heise.de/",
+    "https://www.boringcompany.com/"
+  ],
+  "stock": {
+    "symbol": "TSLA",
+    "price": 430.12,
+    "previous_close": 421.55,
+    "currency": "USD",
+    "as_of": "2026-12-06 21:00 UTC",
+    "closes": [401.2, 408.4, 412.0, 418.6, 421.55, 430.12]
+  },
+  "digest": {
+    "date": "2026-12-06",
+    "headline": "SAMPLE brief — layout only, not a live Grok search",
+    "watch": [
+      "FSD approval calendars outside the United States, including China and Europe",
+      "Starlink licensing decisions in the Middle East and Asia-Pacific",
+      "The next Starship flight-test notice, wherever the customer or the landing is"
+    ],
+    "sections": [
+      {
+        "id": "fsd",
+        "title": "FSD",
+        "stories": [
+          {
+            "headline": "Sample: an FSD release note would be summarized here",
+            "summary": "Illustrative sample, not a live report. A real brief would describe the software version and what changed, with a link to the page Grok opened.",
+            "url": "https://www.tesla.com/support/fsd",
+            "source": "Tesla",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "north_america",
+            "original_language": "en",
+            "original_title": ""
+          },
+          {
+            "headline": "Sample: Shanghai factory news, translated into English",
+            "summary": "Illustrative sample, not a live report. Non-English coverage is summarized in English. The link and the credit stay on the original publisher.",
+            "url": "https://36kr.com/",
+            "source": "36Kr",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "china",
+            "original_language": "zh",
+            "original_title": "示例：上海超级工厂出口"
+          }
+        ]
+      },
+      {
+        "id": "robotaxi",
+        "title": "Robotaxi",
+        "stories": [
+          {
+            "headline": "Sample: a European robotaxi or type-approval story would be summarized here",
+            "summary": "Illustrative sample, not a live report. This is the slot for a permit, a city launch, or a regulator outside California.",
+            "url": "https://www.euronews.com/",
+            "source": "Euronews",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "europe",
+            "original_language": "en",
+            "original_title": ""
+          }
+        ]
+      },
+      {
+        "id": "optimus",
+        "title": "Optimus",
+        "stories": [
+          {
+            "headline": "Sample: an Optimus update would be summarized here",
+            "summary": "Illustrative sample, not a live report. Factory footage and hardware notes belong in this section when a source exists.",
+            "url": "https://www.tesla.com/AI",
+            "source": "Tesla",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "north_america",
+            "original_language": "en",
+            "original_title": ""
+          }
+        ]
+      },
+      {
+        "id": "cybercab",
+        "title": "Cybercab",
+        "stories": [
+          {
+            "headline": "Sample: a Cybercab production or launch note would be summarized here",
+            "summary": "Illustrative sample, not a live report. No city or date is claimed, because this fixture is only showing the layout.",
+            "url": "https://www.tesla.com/cybercab",
+            "source": "Tesla",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "north_america",
+            "original_language": "en",
+            "original_title": ""
+          }
+        ]
+      },
+      {
+        "id": "spacex",
+        "title": "SpaceX",
+        "stories": [
+          {
+            "headline": "Sample: a Starship flight test would be summarized here",
+            "summary": "Illustrative sample, not a live report. Launch coverage stays in this section, including customers and landing zones outside the United States.",
+            "url": "https://www.spacex.com/",
+            "source": "SpaceX",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "global",
+            "original_language": "en",
+            "original_title": ""
+          },
+          {
+            "headline": "Sample: a Starlink license in the Middle East would be summarized here",
+            "summary": "Illustrative sample, not a live report. Regional spectrum and landing-rights stories are tagged with the region where the decision applies.",
+            "url": "https://www.arabnews.com/",
+            "source": "Arab News",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "middle_east",
+            "original_language": "en",
+            "original_title": ""
+          },
+          {
+            "headline": "Sample: a Starlink or launch story from Asia-Pacific would be summarized here",
+            "summary": "Illustrative sample, not a live report. Japan, Korea, Australia, India, and Southeast Asia are their own region tag, not folded into a US story.",
+            "url": "https://www.japantimes.co.jp/",
+            "source": "The Japan Times",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "asia_pacific",
+            "original_language": "en",
+            "original_title": ""
+          }
+        ]
+      },
+      {
+        "id": "xai",
+        "title": "xAI",
+        "stories": [
+          {
+            "headline": "Sample: an xAI or Grok product note would be summarized here",
+            "summary": "Illustrative sample, not a live report. Model releases and major research posts would be linked, not paraphrased from memory.",
+            "url": "https://x.ai/",
+            "source": "xAI",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "north_america",
+            "original_language": "en",
+            "original_title": ""
+          }
+        ]
+      },
+      {
+        "id": "x",
+        "title": "X",
+        "stories": []
+      },
+      {
+        "id": "neuralink",
+        "title": "Neuralink",
+        "stories": [
+          {
+            "headline": "Sample: a German Neuralink report, summarized in English",
+            "summary": "Illustrative sample, not a live report. The original headline is kept under the English summary so the translation can be checked.",
+            "url": "https://www.heise.de/",
+            "source": "Heise",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "europe",
+            "original_language": "de",
+            "original_title": "Beispiel: Neuralink-Meldung auf Deutsch"
+          }
+        ]
+      },
+      {
+        "id": "boring",
+        "title": "The Boring Company",
+        "stories": [
+          {
+            "headline": "Sample: a tunneling contract would be summarized here",
+            "summary": "Illustrative sample, not a live report. Empty sections elsewhere on this page are intentional: nothing is invented to fill them.",
+            "url": "https://www.boringcompany.com/",
+            "source": "The Boring Company",
+            "published": "2026-12-06",
+            "confidence": "confirmed",
+            "region": "north_america",
+            "original_language": "en",
+            "original_title": ""
+          }
+        ]
+      }
+    ]
+  }
+}
