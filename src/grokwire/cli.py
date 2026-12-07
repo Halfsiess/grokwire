@@ -151,6 +151,7 @@ def cmd_digest(args) -> int:
             os.environ.get("XAI_API_KEY", ""),
             model=model,
             base_url=os.environ.get("XAI_BASE_URL") or "https://api.x.ai/v1",
+            reasoning_effort=os.environ.get("XAI_REASONING_EFFORT") or "",
         )
         if args.no_sources:
             items, notes = [], []
@@ -212,6 +213,7 @@ def _maybe_client(skip: bool):
         key,
         model=os.environ.get("XAI_MODEL") or DEFAULT_MODEL,
         base_url=os.environ.get("XAI_BASE_URL") or "https://api.x.ai/v1",
+        reasoning_effort=os.environ.get("XAI_REASONING_EFFORT") or "",
     )
 
 

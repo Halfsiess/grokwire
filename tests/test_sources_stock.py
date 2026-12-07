@@ -1,8 +1,12 @@
+import http.client
 import json
 import unittest
+from unittest.mock import MagicMock, patch
 from xml.etree import ElementTree
 
 from grokwire.config import AppConfig, Feed
+from grokwire.errors import SourceError
+from grokwire.http import urllib_transport
 from grokwire.quality import quality_for
 from grokwire.sources import AVAILABLE, collect_sources
 from grokwire.sources.reddit import parse_listing
@@ -174,3 +178,51 @@ class XmlSanity(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class HttpTransport(unittest.TestCase):
+    def test_retries_incomplete_read_then_succeeds(self):
+        calls = {"n": 0}
+
+        def urlopen(*_args, **_kwargs):
+            calls["n"] += 1
+            response = MagicMock()
+            response.status = 200
+            response.__enter__.return_value = response
+            response.__exit__.return_value = False
+            if calls["n"] == 1:
+                response.read.side_effect = http.client.IncompleteRead(b"{" * 1, 157140)
+            else:
+                response.read.return_value = b'{"kind": "Listing", "data": {"children": []}}'
+            return response
+
+        with patch("grokwire.http.urllib.request.urlopen", side_effect=urlopen), patch(
+            "grokwire.http.time.sleep"
+        ):
+            status, body = urllib_transport(
+                "GET",
+                "https://www.reddit.com/r/teslamotors/new.json?limit=15&raw_json=1",
+                {"User-Agent": "test"},
+                None,
+                12,
+            )
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(status, 200)
+        self.assertIn(b"Listing", body)
+
+    def test_incomplete_read_after_retries_is_a_source_error(self):
+        def urlopen(*_args, **_kwargs):
+            response = MagicMock()
+            response.status = 200
+            response.__enter__.return_value = response
+            response.__exit__.return_value = False
+            response.read.side_effect = http.client.IncompleteRead(b"partial", 157140)
+            return response
+
+        with patch("grokwire.http.urllib.request.urlopen", side_effect=urlopen), patch(
+            "grokwire.http.time.sleep"
+        ):
+            with self.assertRaises(SourceError) as ctx:
+                urllib_transport("GET", "https://www.reddit.com/r/teslamotors/new.json", {}, None, 12)
+        self.assertIn("IncompleteRead", str(ctx.exception))

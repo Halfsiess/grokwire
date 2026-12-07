@@ -4,8 +4,10 @@ from datetime import datetime, timezone
 
 from grokwire.config import default_feeds
 from grokwire.digest import build_digest, degraded_digest, digest_from_fixture
-from grokwire.errors import GrokError
+from grokwire.errors import GrokError, GrokParseError
 from grokwire.grok import (
+    DEFAULT_TIMEOUT,
+    GrokClient,
     build_request,
     default_tools,
     extract_output,
@@ -202,7 +204,9 @@ class GrokRequest(unittest.TestCase):
         self.assertEqual(body["tools"], [{"type": "web_search"}, {"type": "x_search"}])
         self.assertTrue(body["text"]["format"]["strict"])
         self.assertEqual(body["text"]["format"]["name"], "grokwire_digest")
+        self.assertEqual(body["reasoning"]["effort"], "low")
         self.assertNotIn("api_key", json.dumps(body))
+        self.assertEqual(DEFAULT_TIMEOUT, 300)
 
     def test_x_search_can_be_dropped_after_a_rejection(self):
         tools = default_tools()
@@ -233,6 +237,112 @@ class GrokRequest(unittest.TestCase):
 
     def test_fenced_json(self):
         self.assertEqual(json_from_model_text('```json\n{"a": 1}\n```')["a"], 1)
+
+    def test_extracts_final_message_from_a_tool_payload(self):
+        payload = {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "status": "completed",
+                    "summary": [{"type": "summary_text", "text": "I will search, then return JSON."}],
+                },
+                {
+                    "type": "web_search_call",
+                    "status": "completed",
+                    "action": {
+                        "type": "search",
+                        "query": "Tesla",
+                        "sources": [{"type": "url", "url": "https://www.reuters.com/world/tesla"}],
+                    },
+                },
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": '{"headline": "Hi"}',
+                            "annotations": [{"type": "url_citation", "url": "https://www.reuters.com/world/tesla"}],
+                        }
+                    ],
+                },
+            ],
+        }
+        text, citations = extract_output(payload)
+        self.assertEqual(json_from_model_text(text)["headline"], "Hi")
+        self.assertIn("https://www.reuters.com/world/tesla", citations)
+
+    def test_extracts_only_the_last_assistant_message(self):
+        payload = {
+            "output": [
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "searching for sources..."}],
+                },
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": '{"headline": "Done"}'}],
+                },
+            ]
+        }
+        text, _citations = extract_output(payload)
+        self.assertEqual(json_from_model_text(text)["headline"], "Done")
+
+    def test_json_extraction_skips_preamble_and_an_earlier_object(self):
+        blob = 'Note {"ignored": true} then the answer follows\n{"headline": "Keep me"}'
+        self.assertEqual(json_from_model_text(blob)["headline"], "Keep me")
+
+    def test_double_encoded_json_object(self):
+        self.assertEqual(json_from_model_text('"{\\"headline\\": \\"Hi\\"}"')["headline"], "Hi")
+
+
+class FakeTransportClient(unittest.TestCase):
+    def _client(self, payload, status=200):
+        raw = json.dumps(payload).encode("utf-8")
+
+        def transport(method, url, headers, body, timeout):
+            self.assertIn("/responses", url)
+            self.assertTrue(headers.get("Authorization", "").startswith("Bearer "))
+            sent = json.loads(body.decode("utf-8"))
+            self.assertEqual(sent["reasoning"]["effort"], "low")
+            return status, raw
+
+        return GrokClient("test-key", transport=transport, timeout=30)
+
+    def test_complete_parses_a_tool_response(self):
+        payload = {
+            "status": "completed",
+            "output": [
+                {"type": "reasoning", "summary": [{"type": "summary_text", "text": "planning"}]},
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": '{"headline": "Live"}'}],
+                },
+            ],
+            "citations": ["https://www.reuters.com/a"],
+        }
+        parsed, citations = self._client(payload).complete("sys", "user", {"type": "object"}, "grokwire_digest", [])
+        self.assertEqual(parsed["headline"], "Live")
+        self.assertIn("https://www.reuters.com/a", citations)
+
+    def test_incomplete_truncated_json_is_a_clear_parse_error(self):
+        payload = {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_time_limit"},
+            "output": [
+                {
+                    "type": "message",
+                    "status": "incomplete",
+                    "content": [{"type": "output_text", "text": '{"headline": "Cut off", "sections": ['}],
+                }
+            ],
+        }
+        with self.assertRaises(GrokParseError) as ctx:
+            self._client(payload).complete("sys", "user", {"type": "object"}, "grokwire_digest", [])
+        self.assertIn("max_time_limit", str(ctx.exception))
+        self.assertIn("did not return JSON", str(ctx.exception))
 
 
 class FakeClient:
