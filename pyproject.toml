@@ -8,7 +8,7 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.urls]
-Homepage = "https://origin.cursor.com/git/christopher-long/tmp-76ae43602e8d91c6"
+Homepage = "https://github.com/Halfsiess/grokwire"
 
 [project.scripts]
 grokwire = "grokwire.cli:main"

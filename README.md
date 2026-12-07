@@ -4,7 +4,23 @@ Worldwide Tesla, SpaceX, xAI, Neuralink & Boring Company news, powered by Grok.
 
 GrokWire is a small daily brief for those companies, plus X. It asks Grok to search the web and X, then keeps only stories that come back with a real source link. A Nasdaq TSLA snapshot is attached from a market feed. The same pipeline can watch for breaking items, draft posts, and build a weekly thread.
 
-Posts are for **@GrokWire**, the account run by **@halfintelligens**.
+Posts are drafted for **@GrokWire**, the account run by **@halfintelligens**. Nothing is sent until you approve it.
+
+## Setup
+
+1. Clone the repo and enter it.
+2. Create a virtualenv and activate it: `python3 -m venv .venv && source .venv/bin/activate`
+3. Install it: `pip install -e .`
+4. Copy the env file and set the key: `cp .env.example .env`, then set `XAI_API_KEY`.
+5. Build a brief: `grokwire digest --html output/index.html --md output/digest.md`
+
+Preview the layout before a key is set:
+
+```bash
+grokwire digest --fixture examples/sample_bundle.json --html examples/sample.html
+```
+
+Tests run with no key: `python3 -m unittest discover -s tests -v`
 
 ## You approve every post
 
@@ -13,10 +29,12 @@ Approval is the default, and it stays the default. A draft is queued. It is not 
 The access tokens in `.env` have to belong to @GrokWire. GrokWire posts as the user those tokens represent. The expected account is also the default in [`examples/grokwire.config.json`](examples/grokwire.config.json):
 
 ```json
-"posting": {
-  "mode": "approve",
-  "account": "GrokWire",
-  "run_by": "halfintelligens"
+{
+  "posting": {
+    "mode": "approve",
+    "account": "GrokWire",
+    "run_by": "halfintelligens"
+  }
 }
 ```
 
@@ -155,17 +173,7 @@ Model fixture · not a live search.
 Illustrative fixture, not a live Grok search.
 ```
 
-The HTML page is a single file with no external assets, so GitHub Pages can host it as-is.
-
-## Setup
-
-1. Clone the repo and enter it.
-2. Create a virtualenv and activate it: `python3 -m venv .venv && source .venv/bin/activate`
-3. Install it: `pip install -e .`
-4. Copy the env file and set the key: `cp .env.example .env`, then set `XAI_API_KEY`.
-5. Build a brief: `grokwire digest --html output/index.html --md output/digest.md`
-
-Preview the layout before the key is set with the fixture command in the sample section. Tests also run with no key.
+The HTML page is one file with no external assets, so GitHub Pages can host it as-is. Open [examples/sample.html](examples/sample.html) for the page source, or the [Markdown sample](examples/sample.md).
 
 ## Worldwide coverage
 
