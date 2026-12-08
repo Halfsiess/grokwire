@@ -142,7 +142,6 @@ def default_channels() -> list[Channel]:
         Channel("Whole Mars Catalog", handle="WholeMars", channel_id="UC64s9c3fmDQ1as6nD83fKOA"),
         Channel("Joe Tegtmeyer", handle="JoeTegtmeyer", channel_id="UC4UwT7zCc-T_BN9_E45FVNA"),
         Channel("Chuck Cook", handle="ChuckCook", channel_id="UCwdbsDtaMAh6QXvcbp08YzQ"),
-        Channel("DennisCW", handle="DennisCW", channel_id="UCu_iPFFOMS_kfxMa8SGRp_g"),
         Channel("AI DRIVR", handle="AIDRIVR", channel_id="UCMXzc5fADodNEdkSbHXZlpg"),
         Channel("Iowa Tesla Guy", handle="iowatesla", channel_id="UCFOMi555hn7mUDdQYBKQQXA"),
         Channel("Jeremiah Jones", handle="JremiahJones", channel_id="UCp4OwNM6hPwqB1Tq51Q2SGA"),
@@ -165,6 +164,7 @@ def default_channels() -> list[Channel]:
         Channel("Gjeebs", handle="Gjeebs", channel_id="UCC1Mi4fVXKETdFGDlW7rC3w"),
         Channel("Tesla Flex", handle="TeslaFlex", channel_id="UCIMasKY5YlgzcOmxVW4loaw"),
         Channel("Farzad", handle="FARZAD-FM", channel_id="UCgbyN_o-Guwpyqfuuz3pyIw"),
+        Channel("Everyday Sandro", handle="EverydaySandro", channel_id="UCrCuAJQFy9Wy1AfFmfWKP-g"),
     ]
 
 
