@@ -13,6 +13,7 @@ from grokwire.config import AppConfig
 from grokwire.dedupe import cluster_items, represent
 from grokwire.errors import GrokError
 from grokwire.grok import GrokClient
+from grokwire.quality import KNOWN_QUALITIES
 from grokwire.models import SourceItem, StockSnapshot, Story
 from grokwire.regions import region_label
 from grokwire.prompts import SCORE_SYSTEM, score_user_message
@@ -133,7 +134,7 @@ def story_from_alert(alert: Alert) -> Story:
         url=item.url,
         source=item.source,
         region=item.region,
-        confidence=item.quality if item.quality in {"confirmed", "rumor"} else "rumor",
+        confidence=item.quality if item.quality in KNOWN_QUALITIES else "rumor",
         published=item.published,
         original_language=item.language or "en",
         original_title=item.original_title,

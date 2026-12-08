@@ -140,7 +140,7 @@ class Sources(unittest.TestCase):
         self.assertEqual(items[0].url, "https://www.youtube.com/watch?v=abc123")
         self.assertEqual(items[0].quality, "confirmed")
         unofficial = parse_search(payload, Channel("Fan", handle="fan", official=False))
-        self.assertEqual(unofficial[0].quality, "rumor")
+        self.assertEqual(unofficial[0].quality, "creator_video")
 
     def test_collect_isolates_a_bad_feed_and_skips_youtube_without_a_key(self):
         config = AppConfig(

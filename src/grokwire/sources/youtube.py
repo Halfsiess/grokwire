@@ -17,10 +17,14 @@ from xml.etree import ElementTree
 from grokwire.config import Channel
 from grokwire.errors import SourceError
 from grokwire.http import USER_AGENT, Transport
-from grokwire.models import SourceItem
+from grokwire.models import SourceItem, Story
 from grokwire.regions import infer_region
 
 _MAX_VIDEOS = 5
+# Quality tag for uploads from unofficial (creator) channels. Drafting treats
+# it like a confirmed story, so it goes through the normal draft flow, while
+# real rumors are still skipped. It is not a fact-check of the video.
+CREATOR_VIDEO = "creator_video"
 _KEY_RE = re.compile(r"(key=)[^&\s]+")
 _RAW_PREFIX_RE = re.compile(r"^\s*raw(?:\s+\d+(?:\.\d+)?x)?\s*:\s*", re.IGNORECASE)
 _SPACE_RE = re.compile(r"\s+")
@@ -63,7 +67,7 @@ def _item(
         language=channel.language or "en",
         summary=description,
         published=published,
-        quality="confirmed" if channel.official else "rumor",
+        quality="confirmed" if channel.official else CREATOR_VIDEO,
         original_title=title if (channel.language or "en") != "en" else "",
     )
 
@@ -281,3 +285,67 @@ def fetch_channel_feeds(
         notes.append(f"YouTube: kept the {max_total} newest of {len(found)} recent uploads")
         found = found[:max_total]
     return found, notes
+
+
+def creator_story(item: SourceItem) -> Story:
+    """A draft candidate for a creator upload. No section guess is needed:
+    these go to the post queue, not into a brief section."""
+    return Story(
+        headline=item.title,
+        summary=item.summary or item.title,
+        url=item.url,
+        source=item.source,
+        region=item.region,
+        confidence=item.quality,
+        published=item.published,
+        original_language=item.language or "en",
+        identity=item.identity,
+    )
+
+
+def collect_creator_stories(
+    config,
+    transport: Transport,
+    *,
+    youtube_key: str = "",
+) -> tuple[list[Story], list[str]]:
+    """Recent uploads from unofficial (creator) channels, as draft candidates.
+
+    Uses the Data API when a key is set, otherwise the public RSS feeds. The
+    RSS path keeps the last `youtube_max_age_hours`; the API path is filtered
+    the same way when the publish date is known.
+    """
+    creators = [channel for channel in config.channels if not channel.official]
+    if not creators:
+        return [], []
+    if youtube_key:
+        items, notes = fetch_channels(creators, youtube_key, transport)
+        items = _recent_by_date(items, config.youtube_max_age_hours)
+    else:
+        items, notes = fetch_channel_feeds(
+            creators,
+            transport,
+            max_age_hours=config.youtube_max_age_hours,
+            per_channel=config.youtube_per_channel,
+            max_total=config.youtube_max_total,
+        )
+    return [creator_story(item) for item in items if item.quality == CREATOR_VIDEO], notes
+
+
+def _recent_by_date(items: list[SourceItem], max_age_hours: float) -> list[SourceItem]:
+    """Drop API results whose published date is older than the window.
+
+    The API only gives a date here, so the comparison is by day."""
+    if not max_age_hours or max_age_hours <= 0:
+        return items
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=max_age_hours)).date()
+    kept = []
+    for item in items:
+        try:
+            day = datetime.strptime(item.published[:10], "%Y-%m-%d").date()
+        except ValueError:
+            kept.append(item)
+            continue
+        if day >= cutoff:
+            kept.append(item)
+    return kept

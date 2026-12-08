@@ -20,6 +20,7 @@ from grokwire.http import urllib_transport
 from grokwire.recap import build_thread, grok_rewriter, load_week, polish_thread
 from grokwire.render import render_html, render_markdown, render_terminal
 from grokwire.sources import collect_sources
+from grokwire.sources.youtube import collect_creator_stories
 from grokwire.stock import fetch_stock
 from grokwire.store import QueueItem, StateStore
 from grokwire.textutil import weighted_length
@@ -430,8 +431,15 @@ def cmd_post_draft(args) -> int:
     if digest is None:
         raise ConfigError("no archived brief yet. Run grokwire digest first.")
     mode = _mode_from_flags(args)
+    creator_stories, creator_notes = collect_creator_stories(
+        config,
+        urllib_transport,
+        youtube_key=os.environ.get("YOUTUBE_API_KEY", ""),
+    )
+    for note in creator_notes:
+        print(note, file=sys.stderr)
     messages = draft_stories(
-        digest.stories(),
+        digest.stories() + creator_stories,
         mode=mode,
         store=store,
         posting=config.posting,

@@ -6,6 +6,7 @@ import re
 
 from grokwire.models import SECTION_TITLES, SECTIONS, Digest, Section, Story
 from grokwire.regions import canonicalize_region
+from grokwire.quality import KNOWN_QUALITIES
 from grokwire.urls import normalize_url, valid_url
 
 _LANG_RE = re.compile(r"^[a-z]{2}(-[a-z0-9]+)?$")
@@ -29,7 +30,7 @@ def clean_story(raw: object) -> tuple[Story | None, str | None]:
         return None, f"dropped {url} because the headline or summary was empty"
     region = canonicalize_region(str(raw.get("region") or ""))
     confidence = str(raw.get("confidence") or "rumor").strip().lower()
-    if confidence not in {"confirmed", "rumor"}:
+    if confidence not in KNOWN_QUALITIES:
         confidence = "rumor"
     language = str(raw.get("original_language") or "en").strip().lower() or "en"
     if language != "unknown" and not _LANG_RE.fullmatch(language):

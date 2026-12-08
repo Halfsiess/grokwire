@@ -10,6 +10,7 @@ from grokwire.config import AppConfig
 from grokwire.errors import GrokError
 from grokwire.grok import GrokClient, default_tools
 from grokwire.mix import mix_by_region
+from grokwire.quality import KNOWN_QUALITIES
 from grokwire.models import SECTIONS, Digest, Section, SourceItem, StockSnapshot, Story
 from grokwire.prompts import DIGEST_SYSTEM, digest_user_message
 from grokwire.schema import DIGEST_SCHEMA
@@ -59,7 +60,7 @@ def story_from_source(item: SourceItem) -> Story | None:
         url=item.url,
         source=item.source,
         region=item.region,
-        confidence=item.quality if item.quality in {"confirmed", "rumor"} else "rumor",
+        confidence=item.quality if item.quality in KNOWN_QUALITIES else "rumor",
         published=item.published,
         original_language=language,
         original_title=original if language != "en" else "",

@@ -35,11 +35,11 @@ class YouTubeRss(unittest.TestCase):
         self.assertEqual(len(dated), 1)
         self.assertEqual(dated[0][1].title, "Tesla Self-Driving 15.0.3 First Impressions")
 
-    def test_creator_credit_and_rumor_quality(self):
+    def test_creator_credit_and_creator_video_quality(self):
         _published, item = parse_channel_feed(FEED, WMC, now=NOW)[0]
         self.assertEqual(item.source, "Whole Mars Catalog on YouTube")
         self.assertEqual(credit_for_name(item.source), "via Whole Mars Catalog on YouTube")
-        self.assertEqual(item.quality, "rumor")
+        self.assertEqual(item.quality, "creator_video")
         self.assertEqual(item.origin, "youtube")
         self.assertEqual(item.published, "2026-12-08")
 

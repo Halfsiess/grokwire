@@ -12,6 +12,13 @@ import re
 
 from grokwire.urls import hostname
 
+# Quality tags that the draft step turns into pending drafts by default.
+# "rumor" is left out unless --include-rumors is passed. "creator_video" is an
+# upload from a YouTube creator Christopher follows: not a confirmed newsroom,
+# but drafted through the normal flow and still approval-only.
+DRAFTABLE_QUALITIES = frozenset({"confirmed", "creator_video"})
+KNOWN_QUALITIES = DRAFTABLE_QUALITIES | {"rumor"}
+
 CONFIRMED_DOMAINS = frozenset(
     {
         "tesla.com",
@@ -109,7 +116,7 @@ def quality_for(
     if host == "reddit.com" or host.endswith(".reddit.com"):
         return "rumor"
     if origin == "youtube" and (host == "youtube.com" or host.endswith(".youtube.com")):
-        return "confirmed" if official_channel else "rumor"
+        return "confirmed" if official_channel else "creator_video"
     if host in {"x.com", "twitter.com"}:
         handle = x_handle(url)
         return "confirmed" if handle in OFFICIAL_X_HANDLES else "rumor"

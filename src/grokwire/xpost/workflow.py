@@ -18,6 +18,7 @@ from pathlib import Path
 from grokwire.config import PostingConfig
 from grokwire.errors import ConfigError, EditorAbort, XApiError
 from grokwire.models import StockSnapshot, Story
+from grokwire.quality import DRAFTABLE_QUALITIES
 from grokwire.store import QueueItem, StateStore
 from grokwire.textutil import check_post, sanitize, weighted_length
 from grokwire.urls import normalize_url
@@ -87,7 +88,7 @@ def draft_stories(
     for story in stories:
         if drafted >= limit:
             break
-        if story.confidence == "rumor" and not include_rumors:
+        if story.confidence not in DRAFTABLE_QUALITIES and not include_rumors:
             continue
         identity = story_identity(story)
         if not identity:
