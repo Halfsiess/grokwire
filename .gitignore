@@ -13,3 +13,9 @@ site/
 .pytest_cache/
 .mypy_cache/
 .DS_Store
+
+# X OAuth 2.0 user tokens. Never commit these.
+x_tokens.json
+tokens.json
+.x_tokens.json.*.tmp
+.tokens.json.*.tmp

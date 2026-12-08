@@ -13,6 +13,7 @@ Posts are drafted for **@GrokWire**, the account run by **@halfintelligens**. No
 3. Install it: `pip install -e .`
 4. Copy the env file and set the key: `cp .env.example .env`, then set `XAI_API_KEY`.
 5. Build a brief: `grokwire digest --html output/index.html --md output/digest.md`
+6. To post to X, set up OAuth 2.0 as described in [Posting to X: OAuth 2.0 setup](#posting-to-x-oauth-20-setup). Building a brief does not need it.
 
 Preview the layout before a key is set:
 
@@ -26,7 +27,7 @@ Tests run with no key: `python3 -m unittest discover -s tests -v`
 
 Approval is the default, and it stays the default. A draft is queued. It is not sent until you edit it and confirm it.
 
-The access tokens in `.env` have to belong to @GrokWire. GrokWire posts as the user those tokens represent. The expected account is also the default in [`examples/grokwire.config.json`](examples/grokwire.config.json):
+The X tokens in `.env` have to belong to @GrokWire. GrokWire posts as the user those tokens represent. The expected account is also the default in [`examples/grokwire.config.json`](examples/grokwire.config.json):
 
 ```json
 {
@@ -53,6 +54,44 @@ The access tokens in `.env` have to belong to @GrokWire. GrokWire posts as the u
 Two limits sit on top of approval. A daily cap applies to every send (default 12). A minimum gap between sends applies to auto mode, so confirming a thread yourself is not stalled by that gap. The same story is not posted twice. Posted links are stored in `.grokwire/posted.json`.
 
 Label @GrokWire as an automated account in its bio. X's automation rules are at <https://help.x.com/en/rules-and-policies/x-automation>.
+
+## Posting to X: OAuth 2.0 setup
+
+X no longer lets apps created on or after December 1, 2026 use OAuth 1.0a. Those apps sign in with OAuth 2.0, and GrokWire posts with an OAuth 2.0 user token when one is configured. Older apps can keep using the four OAuth 1.0a keys as a fallback.
+
+1. Open the [X developer console](https://console.x.com) and open your app (or create one).
+2. Open **User authentication settings** and click **Set up** or **Edit**:
+   - App permissions: **Read and write**.
+   - Type of App: **Web App, Automated App or Bot** (a confidential client).
+   - Callback URI / Redirect URL: `http://127.0.0.1:8765/callback`
+   - Website URL: any URL you control, for example `https://github.com/Halfsiess/grokwire`
+3. Save. Under **Keys and tokens**, copy the **OAuth 2.0 Client ID** and **Client Secret** into `.env` as `X_CLIENT_ID` and `X_CLIENT_SECRET`. These are not the Consumer Keys.
+4. Run the OAuth 2.0 sign-in (authorization code with PKCE) and open the authorize link while logged in to X as **@GrokWire**. Ask for these scopes:
+
+   ```text
+   tweet.read tweet.write users.read offline.access
+   ```
+
+   `offline.access` is what gives GrokWire a refresh token, so it can renew the access token (valid for about two hours) without another sign-in.
+5. The sign-in writes a tokens JSON file with `access_token`, `refresh_token`, `expires_in`, `scope`, `obtained_at`, and `user`. Put it where GrokWire looks:
+
+   ```bash
+   grokwire auth import /path/to/tokens.json
+   grokwire auth status
+   ```
+
+   `auth import` copies the file to `.grokwire/x_tokens.json` (or `X_OAUTH2_TOKEN_FILE`) with mode 600. `auth status` prints the active auth mode and the signed-in username. Neither command prints a token.
+
+GrokWire refreshes the access token when it is close to expiring, and once more if X answers 401. X rotates refresh tokens, so after each refresh the tokens file is rewritten atomically with the new tokens and a new `obtained_at`, still with mode 600. The tokens file and `.env` are gitignored.
+
+Which auth GrokWire uses:
+
+| Configured | Auth used to post |
+| --- | --- |
+| An OAuth 2.0 tokens file (`X_OAUTH2_TOKEN_FILE` set, or `.grokwire/x_tokens.json` exists) | OAuth 2.0 Bearer token |
+| Otherwise, all four of `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_SECRET` | OAuth 1.0a |
+
+Approval does not change. A draft still waits in the queue until you edit it and confirm it.
 
 ## What a brief contains
 
@@ -208,6 +247,8 @@ grokwire post skip ID
 grokwire post restore ID
 grokwire recap
 grokwire recap --queue
+grokwire auth status
+grokwire auth import PATH
 ```
 
 `digest` prints the brief and, unless you passed a fixture, archives it under `.grokwire/archive/` for the weekly thread. `watch` polls RSS, Reddit, and YouTube, scores new items, and queues confirmed items that clear the score threshold. Rumors are printed and, by default, not queued. `recap` prints a thread and stops. `--queue` sends that thread through the same approval path.
@@ -235,7 +276,7 @@ approval ─► edit ─► re-check length, credit, link ─► X API as @GrokW
 | `grokwire/stock.py` | TSLA snapshot. A failure is reported on the page and the brief still runs |
 | `grokwire/render.py` | Terminal, Markdown, and one static HTML page |
 | `grokwire/breaking.py` | Poll, cluster, score, tag |
-| `grokwire/xpost/` | OAuth 1.0a, drafts, the approval queue |
+| `grokwire/xpost/` | OAuth 2.0 and OAuth 1.0a, drafts, the approval queue |
 | `grokwire/recap.py` | Weekly thread built only from archived, sourced stories |
 
 State lives in `.grokwire/` (or `GROKWIRE_STATE_DIR`): the queue, the posted-story log, seen URLs, and the archive. None of that is committed.
@@ -313,7 +354,9 @@ The tests mock the xAI API, the market feed, RSS, Reddit, and YouTube. They cove
 | `XAI_MODEL` | Default `grok-4.7` |
 | `XAI_BASE_URL` | Default `https://api.x.ai/v1` |
 | `YOUTUBE_API_KEY` | Optional. YouTube is skipped without it |
-| `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_SECRET` | Tokens for @GrokWire. Required only when a post is actually sent |
+| `X_CLIENT_ID`, `X_CLIENT_SECRET` | OAuth 2.0 Client ID and Secret of the X app. Used to refresh the OAuth 2.0 token |
+| `X_OAUTH2_TOKEN_FILE` | OAuth 2.0 tokens file. Default `.grokwire/x_tokens.json` |
+| `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_SECRET` | OAuth 1.0a tokens for @GrokWire (older apps). Fallback when no OAuth 2.0 tokens file is configured |
 | `GROKWIRE_POST_MODE` | `approve` (default), `dry-run`, or `auto` |
 | `GROKWIRE_STATE_DIR` | Default `.grokwire` |
 

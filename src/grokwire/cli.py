@@ -22,7 +22,7 @@ from grokwire.render import render_html, render_markdown, render_terminal
 from grokwire.sources import collect_sources
 from grokwire.stock import fetch_stock
 from grokwire.store import QueueItem, StateStore
-from grokwire.xpost.client import credentials_from_env, post_tweet
+from grokwire.xpost.client import auth_mode, make_poster
 from grokwire.xpost.workflow import (
     approve_item,
     draft_stories,
@@ -121,6 +121,16 @@ def _parser() -> argparse.ArgumentParser:
     recap.add_argument("--auto", action="store_true", help="post the thread now; opt-in")
     recap.add_argument("--polish", action="store_true", help="ask Grok to tighten wording; rejected if a source link disappears")
     recap.set_defaults(func=cmd_recap)
+
+    auth = sub.add_parser("auth", help="show which X sign-in GrokWire will post with")
+    auth_sub = auth.add_subparsers(dest="auth_cmd", required=True)
+    auth_status = auth_sub.add_parser("status", help="print the active X auth mode and the signed-in account")
+    auth_status.set_defaults(func=cmd_auth_status)
+    auth_import = auth_sub.add_parser(
+        "import", help="copy an OAuth 2.0 tokens file into the configured location (mode 600)"
+    )
+    auth_import.add_argument("path", help="tokens JSON written by the OAuth 2.0 sign-in")
+    auth_import.set_defaults(func=cmd_auth_import)
     return parser
 
 
@@ -195,12 +205,8 @@ def _mode_from_flags(args) -> str:
 
 
 def _poster():
-    credentials = credentials_from_env()
-
-    def poster(text: str) -> str:
-        return post_tweet(text, credentials)
-
-    return poster
+    # OAuth 2.0 user token when a tokens file is configured, otherwise OAuth 1.0a.
+    return make_poster()
 
 
 def _maybe_client(skip: bool):
@@ -493,6 +499,61 @@ def cmd_recap(args) -> int:
         if not result.startswith("posted"):
             return 1
         when = datetime.now(timezone.utc)
+    return 0
+
+
+def _account_line(username: str) -> str:
+    if not username:
+        return "Signed in as: unknown (the token file has no user)"
+    return f"Signed in as: @{username.lstrip('@')}"
+
+
+def cmd_auth_status(args) -> int:
+    from grokwire.xpost.oauth2 import OAuth2TokenStore, load_tokens
+
+    mode = auth_mode()
+    if mode == "oauth2":
+        store = OAuth2TokenStore.from_env()
+        print("X auth: OAuth 2.0 user token")
+        print(f"Token file: {store.path}")
+        try:
+            tokens = load_tokens(store.path)
+        except ConfigError as exc:
+            print(f"Problem: {exc}")
+            print("Posting will not work until the token file is in place.")
+            return 1
+        print(_account_line(tokens.username))
+        expires = tokens.expires_at()
+        if expires is None:
+            print("Access token expiry: unknown")
+        else:
+            when = datetime.fromtimestamp(expires).astimezone()
+            state = "expired or near expiry; it will be refreshed before posting" if tokens.needs_refresh(time.time()) else "valid"
+            print(f"Access token: {state} (expires {when:%Y-%m-%d %H:%M %Z})")
+        print("Refresh token: " + ("present" if tokens.refresh_token else "missing (sign in again with offline.access)"))
+        missing = [name for name in ("X_CLIENT_ID", "X_CLIENT_SECRET") if not os.environ.get(name, "").strip()]
+        print("Client credentials for refresh: " + ("set" if not missing else "missing " + ", ".join(missing)))
+        return 0
+    if mode == "oauth1":
+        print("X auth: OAuth 1.0a (X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET)")
+        print("Signed in as: whichever account those access tokens belong to")
+        print("Apps created on or after Dec 1, 2026 cannot use OAuth 1.0a. Use OAuth 2.0 instead.")
+        return 0
+    print("X auth: none configured")
+    print("Set up OAuth 2.0 (X_CLIENT_ID, X_CLIENT_SECRET, and a tokens file via grokwire auth import),")
+    print("or, for older apps, the four OAuth 1.0a keys.")
+    return 1
+
+
+def cmd_auth_import(args) -> int:
+    from grokwire.xpost.oauth2 import import_tokens, token_file_from_env
+
+    destination = token_file_from_env()
+    tokens = import_tokens(Path(args.path).expanduser(), destination)
+    print(f"Imported OAuth 2.0 tokens to {destination} (mode 600)")
+    print(_account_line(tokens.username))
+    if not tokens.refresh_token:
+        print("Warning: no refresh_token in the file. GrokWire cannot refresh it when it expires.")
     return 0
 
 
