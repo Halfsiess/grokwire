@@ -6,7 +6,7 @@ import json
 import os
 from dataclasses import dataclass
 
-from grokwire.errors import ConfigError, GrokError
+from grokwire.errors import ConfigError, GrokError, XApiError
 from grokwire.http import USER_AGENT, Transport, urllib_transport
 from grokwire.xpost.oauth import authorization_header
 from grokwire.xpost.oauth2 import OAuth2TokenStore, oauth2_configured
@@ -49,8 +49,12 @@ def _send_tweet(
     header: str,
     transport: Transport,
     timeout: float,
+    in_reply_to: str | None = None,
 ) -> tuple[int, bytes]:
-    body = json.dumps({"text": text}).encode("utf-8")
+    payload: dict = {"text": text}
+    if in_reply_to:
+        payload["reply"] = {"in_reply_to_tweet_id": str(in_reply_to)}
+    body = json.dumps(payload).encode("utf-8")
     return transport(
         "POST",
         TWEET_URL,
@@ -71,7 +75,7 @@ def _tweet_id_from_response(status: int, raw: bytes) -> str:
         payload = {}
     if status >= 400 or not isinstance(payload, dict):
         detail = raw.decode("utf-8", errors="replace")[:300]
-        raise GrokError(f"X API returned {status}: {detail}")
+        raise XApiError(f"X API returned {status}: {detail}", status=status, detail=detail)
     data = payload.get("data") or {}
     tweet_id = data.get("id") if isinstance(data, dict) else None
     if not tweet_id:
@@ -84,6 +88,7 @@ def post_tweet(
     credentials: XCredentials,
     transport: Transport | None = None,
     timeout: float = 30,
+    in_reply_to: str | None = None,
 ) -> str:
     """Post with OAuth 1.0a user context (apps created before December 1, 2026)."""
     transport = transport or urllib_transport
@@ -95,7 +100,7 @@ def post_tweet(
         token=credentials.access_token,
         token_secret=credentials.access_secret,
     )
-    status, raw = _send_tweet(text, header, transport, timeout)
+    status, raw = _send_tweet(text, header, transport, timeout, in_reply_to)
     return _tweet_id_from_response(status, raw)
 
 
@@ -104,14 +109,15 @@ def post_tweet_oauth2(
     store: OAuth2TokenStore,
     transport: Transport | None = None,
     timeout: float = 30,
+    in_reply_to: str | None = None,
 ) -> str:
     """Post with an OAuth 2.0 user access token. Refreshes and retries once on a 401."""
     transport = transport or urllib_transport
     token = store.access_token()
-    status, raw = _send_tweet(text, f"Bearer {token}", transport, timeout)
+    status, raw = _send_tweet(text, f"Bearer {token}", transport, timeout, in_reply_to)
     if status == 401:
         token = store.force_refresh()
-        status, raw = _send_tweet(text, f"Bearer {token}", transport, timeout)
+        status, raw = _send_tweet(text, f"Bearer {token}", transport, timeout, in_reply_to)
     return _tweet_id_from_response(status, raw)
 
 
@@ -138,13 +144,13 @@ def make_poster(transport: Transport | None = None):
         store = OAuth2TokenStore.from_env(transport=transport)
         store.load()  # fail early, before any approval prompt, if the file is missing or bad
 
-        def oauth2_poster(text: str) -> str:
-            return post_tweet_oauth2(text, store, transport=transport)
+        def oauth2_poster(text: str, in_reply_to: str | None = None) -> str:
+            return post_tweet_oauth2(text, store, transport=transport, in_reply_to=in_reply_to)
 
         return oauth2_poster
     credentials = credentials_from_env()
 
-    def oauth1_poster(text: str) -> str:
-        return post_tweet(text, credentials, transport=transport)
+    def oauth1_poster(text: str, in_reply_to: str | None = None) -> str:
+        return post_tweet(text, credentials, transport=transport, in_reply_to=in_reply_to)
 
     return oauth1_poster

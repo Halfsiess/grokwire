@@ -19,3 +19,12 @@ class SourceError(Exception):
 
 class EditorAbort(Exception):
     """The editor exited without a post we should publish."""
+
+
+class XApiError(GrokError):
+    """An X API call returned an error status."""
+
+    def __init__(self, message: str, status: int = 0, detail: str = "") -> None:
+        super().__init__(message)
+        self.status = status
+        self.detail = detail

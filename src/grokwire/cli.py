@@ -14,7 +14,7 @@ from grokwire.breaking import pull_once, render_alert, story_from_alert
 from grokwire.config import AppConfig, load_config, posting_label, write_default_config
 from grokwire.digest import build_digest, digest_from_fixture
 from grokwire.dotenv import load_dotenv
-from grokwire.errors import ConfigError, EditorAbort, GrokError
+from grokwire.errors import ConfigError, EditorAbort, GrokError, XApiError
 from grokwire.grok import DEFAULT_MODEL, GrokClient
 from grokwire.http import urllib_transport
 from grokwire.recap import build_thread, grok_rewriter, load_week, polish_thread
@@ -22,6 +22,7 @@ from grokwire.render import render_html, render_markdown, render_terminal
 from grokwire.sources import collect_sources
 from grokwire.stock import fetch_stock
 from grokwire.store import QueueItem, StateStore
+from grokwire.textutil import weighted_length
 from grokwire.xpost.client import auth_mode, make_poster
 from grokwire.xpost.workflow import (
     approve_item,
@@ -121,6 +122,32 @@ def _parser() -> argparse.ArgumentParser:
     recap.add_argument("--auto", action="store_true", help="post the thread now; opt-in")
     recap.add_argument("--polish", action="store_true", help="ask Grok to tighten wording; rejected if a source link disappears")
     recap.set_defaults(func=cmd_recap)
+
+    reply = sub.add_parser(
+        "reply",
+        help="draft replies to big Tesla/SpaceX/xAI accounts for your approval",
+        description="Drafts are queued as kind 'reply' and never sent until you run: grokwire post approve ID",
+    )
+    reply_sub = reply.add_subparsers(dest="reply_cmd", required=True)
+    reply_draft = reply_sub.add_parser("draft", help="find fresh high-signal posts and queue up to 3 replies")
+    reply_draft.add_argument("--limit", type=int, default=3, help="most replies to queue (default 3)")
+    reply_draft.add_argument("--max-age-hours", type=float, default=3.0)
+    reply_draft.add_argument("--accounts", default=None, help="comma-separated handles to watch instead of the default list")
+    reply_draft.add_argument("--dry-run", action="store_true", help="print the drafts and do not queue them")
+    reply_draft.set_defaults(func=cmd_reply_draft)
+    reply_mark = reply_sub.add_parser("mark-posted", help="record a reply you posted by hand in the browser")
+    reply_mark.add_argument("id")
+    reply_mark.add_argument("--tweet-id", default="", help="id of the reply you posted, if you have it")
+    reply_mark.set_defaults(func=cmd_reply_mark_posted)
+
+    analytics = sub.add_parser("analytics", help="@GrokWire follower change, post metrics, and data-driven hints (read-only)")
+    analytics.add_argument("--days", type=int, default=7)
+    analytics.add_argument("--no-save", action="store_true", help="do not store a follower snapshot")
+    analytics.add_argument("--json", action="store_true", help="print a JSON summary")
+    analytics.set_defaults(func=cmd_analytics)
+
+    profile = sub.add_parser("profile", help="read @GrokWire's bio and pin, list bio options (read-only; changes nothing)")
+    profile.set_defaults(func=cmd_profile)
 
     auth = sub.add_parser("auth", help="show which X sign-in GrokWire will post with")
     auth_sub = auth.add_subparsers(dest="auth_cmd", required=True)
@@ -356,6 +383,9 @@ def cmd_post_review(args) -> int:
     for item in pending:
         while True:
             print(format_queue([item]))
+            if item.kind == "reply":
+                print(f"Replying to @{item.target_author}: {item.target_url}")
+                print(f"  {item.target_text[:200]}")
             print(item.text)
             print("[a]pprove as written  [e]dit  [r]eject  [s]kip  [q]uit")
             try:
@@ -508,6 +538,82 @@ def _account_line(username: str) -> str:
     if not username:
         return "Signed in as: unknown (the token file has no user)"
     return f"Signed in as: @{username.lstrip('@')}"
+
+
+def cmd_reply_draft(args) -> int:
+    from grokwire.xpost.replies import draft_replies, load_targets
+    from grokwire.xpost.xapi import XReader, explain_error
+
+    store = _state(args)
+    client = _maybe_client(False)
+    if client is None:
+        raise ConfigError("reply drafting needs XAI_API_KEY; a template cannot write a substantive reply")
+    targets = (
+        [name.strip().lstrip("@") for name in args.accounts.split(",") if name.strip()]
+        if args.accounts
+        else load_targets(store.root)
+    )
+    reader = XReader.from_env()
+    try:
+        result = draft_replies(
+            reader=reader,
+            client=client,
+            store=store,
+            targets=targets,
+            limit=max(1, min(args.limit, 3)),
+            max_age_hours=args.max_age_hours,
+            dry_run=args.dry_run,
+        )
+    except XApiError as exc:
+        print("error: " + explain_error(exc, "tweet.read users.read"), file=sys.stderr)
+        return 1
+    for note in result.notes:
+        print(note)
+    for item in result.queued:
+        route = "API-sendable" if item.api_replyable else "browser only (author did not mention @GrokWire)"
+        print()
+        print(f"[{item.id}] reply to @{item.target_author}  {item.target_url}")
+        print(f"  their post: {item.target_text[:200]}")
+        print(f"  reply ({weighted_length(item.text)}/280, {route}):")
+        print(f"  {item.text}")
+    print()
+    if args.dry_run:
+        print("Dry run: nothing was queued, nothing was posted.")
+    else:
+        print(f"Queued {len(result.queued)} pending reply draft(s). Nothing was posted to X.")
+        print("Review with: grokwire post list     Send with: grokwire post approve ID")
+    return 0
+
+
+def cmd_reply_mark_posted(args) -> int:
+    from grokwire.xpost.replies import mark_replied
+
+    print(mark_replied(_state(args), args.id, args.tweet_id))
+    return 0
+
+
+def cmd_analytics(args) -> int:
+    import json as _json
+
+    from grokwire.xpost import analytics
+    from grokwire.xpost.xapi import XReader
+
+    store = _state(args)
+    reader = XReader.from_env()
+    report = analytics.collect(reader, store.root, days=max(1, args.days), save=not args.no_save)
+    if args.json:
+        print(_json.dumps(analytics.to_json(report), indent=2))
+    else:
+        print(analytics.render(report))
+    return 0
+
+
+def cmd_profile(args) -> int:
+    from grokwire.xpost import profile
+    from grokwire.xpost.xapi import XReader
+
+    print(profile.render(profile.fetch_profile(XReader.from_env())))
+    return 0
 
 
 def cmd_auth_status(args) -> int:

@@ -39,9 +39,15 @@ class QueueItem:
     posted_count: int = 0
     identity: str = ""
     error: str = ""
+    # Reply drafts (kind == "reply"): the post being answered.
+    in_reply_to: str = ""
+    target_url: str = ""
+    target_author: str = ""
+    target_text: str = ""
+    api_replyable: bool | None = None
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "id": self.id,
             "status": self.status,
             "text": self.text,
@@ -56,6 +62,13 @@ class QueueItem:
             "identity": self.identity or normalize_url(self.url),
             "error": self.error,
         }
+        if self.in_reply_to:
+            data["in_reply_to"] = self.in_reply_to
+            data["target_url"] = self.target_url
+            data["target_author"] = self.target_author
+            data["target_text"] = self.target_text
+            data["api_replyable"] = self.api_replyable
+        return data
 
     @classmethod
     def from_dict(cls, raw: dict) -> QueueItem:
@@ -73,6 +86,11 @@ class QueueItem:
             posted_count=int(raw.get("posted_count") or 0),
             identity=str(raw.get("identity") or ""),
             error=str(raw.get("error") or ""),
+            in_reply_to=str(raw.get("in_reply_to") or ""),
+            target_url=str(raw.get("target_url") or ""),
+            target_author=str(raw.get("target_author") or ""),
+            target_text=str(raw.get("target_text") or ""),
+            api_replyable=raw.get("api_replyable") if isinstance(raw.get("api_replyable"), bool) else None,
         )
 
 
@@ -124,9 +142,15 @@ class StateStore:
         )
         self.save_posted(posts)
 
-    def posts_today(self, when: datetime) -> list[dict]:
+    def posts_today(self, when: datetime, *, replies: bool = False) -> list[dict]:
+        """Posts sent today (UTC). Replies are counted apart from stories."""
         day = when.astimezone(timezone.utc).strftime("%Y-%m-%d")
-        return [post for post in self.load_posted() if str(post.get("at") or "").startswith(day)]
+        return [
+            post
+            for post in self.load_posted()
+            if str(post.get("at") or "").startswith(day)
+            and str(post.get("identity") or "").startswith("reply:") == replies
+        ]
 
     def last_post_at(self) -> datetime | None:
         posts = self.load_posted()
@@ -144,9 +168,11 @@ class StateStore:
         mode: str,
         daily_cap: int,
         min_seconds: int,
+        reply: bool = False,
     ) -> str | None:
-        if len(self.posts_today(when)) >= daily_cap:
-            return f"daily cap of {daily_cap} posts reached"
+        if len(self.posts_today(when, replies=reply)) >= daily_cap:
+            what = "replies" if reply else "posts"
+            return f"daily cap of {daily_cap} {what} reached"
         if mode == "auto":
             last = self.last_post_at()
             if last is not None:

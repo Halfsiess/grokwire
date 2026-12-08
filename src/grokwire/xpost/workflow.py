@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from grokwire.config import PostingConfig
-from grokwire.errors import ConfigError, EditorAbort
+from grokwire.errors import ConfigError, EditorAbort, XApiError
 from grokwire.models import StockSnapshot, Story
 from grokwire.store import QueueItem, StateStore
 from grokwire.textutil import check_post, sanitize, weighted_length
@@ -25,6 +25,7 @@ from grokwire.xpost.compose import compose_story, credit_for_name
 from grokwire.xpost.stocktag import add_stock_tag, is_stock_story, stock_tag
 
 MODES = ("approve", "dry-run", "auto")
+REPLY_DAILY_CAP = 15
 
 
 def resolve_mode(explicit: str | None = None, env: str | None = None) -> str:
@@ -152,20 +153,22 @@ def _commit_text(
     posting: PostingConfig,
     mode: str,
     when: datetime,
+    in_reply_to: str | None = None,
 ) -> str:
     if poster is None:
         raise ConfigError("no X client is configured")
     if store.already_posted(identity):
-        return "not posted: this story was already posted"
+        return "not posted: this reply was already sent" if in_reply_to else "not posted: this story was already posted"
     block = store.block_reason(
         when,
         mode=mode,
-        daily_cap=posting.daily_cap,
+        daily_cap=REPLY_DAILY_CAP if in_reply_to else posting.daily_cap,
         min_seconds=posting.min_seconds_between_posts,
+        reply=bool(in_reply_to),
     )
     if block:
         return f"not posted: {block}"
-    tweet_id = poster(text)
+    tweet_id = poster(text, in_reply_to=in_reply_to) if in_reply_to else poster(text)
     store.record_post(identity, url, text, str(tweet_id), when)
     return f"posted {tweet_id}"
 
@@ -210,6 +213,8 @@ def approve_item(
     edited = (edited or "").strip("\n")
     if item.kind == "thread":
         return _approve_thread(store, items, item, edited, poster, posting, confirm, when)
+    if item.kind == "reply":
+        return _approve_reply(store, items, item, edited, poster, posting, confirm, when)
     problem = check_post(edited, item.url)
     if problem:
         return f"not posted: {problem}"
@@ -233,6 +238,41 @@ def approve_item(
     else:
         item.error = result
         store.save_queue(items)
+    return result
+
+
+def _approve_reply(store, items, item, edited, poster, posting, confirm, when) -> str:
+    """Replies are checked as replies: no source credit is required, and they go out with reply.in_reply_to_tweet_id."""
+    from grokwire.xpost.replies import api_block_message, check_reply
+
+    if not item.in_reply_to:
+        return "not posted: this reply draft has no target post id"
+    problem = check_reply(edited)
+    if problem:
+        return f"not posted: {problem}"
+    if not confirm(edited):
+        return "not posted: left in the queue"
+    try:
+        result = _commit_text(
+            edited,
+            url=item.target_url or item.url,
+            identity=item.identity or f"reply:{item.in_reply_to}",
+            poster=poster,
+            store=store,
+            posting=posting,
+            mode="approve",
+            when=when,
+            in_reply_to=item.in_reply_to,
+        )
+    except XApiError as exc:
+        result = "not posted: " + api_block_message(item, exc)
+    if result.startswith("posted"):
+        item.text = edited
+        item.status = "posted"
+        item.error = ""
+    else:
+        item.error = result
+    store.save_queue(items)
     return result
 
 
@@ -313,7 +353,11 @@ def format_queue(items: list[QueueItem]) -> str:
     lines = []
     for item in items:
         length = weighted_length(item.text)
-        preview = sanitize(item.headline or item.text).replace("\n", " ")
+        if item.kind == "reply":
+            where = "api" if item.api_replyable else "browser"
+            preview = sanitize(f"[reply -> @{item.target_author}, send via {where}] {item.text}").replace("\n", " ")
+        else:
+            preview = sanitize(item.headline or item.text).replace("\n", " ")
         if len(preview) > 72:
             preview = preview[:71] + "…"
         lines.append(f"{item.id}  {item.status:<9} {length:>3}/280  {preview}")
