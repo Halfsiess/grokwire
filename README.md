@@ -278,7 +278,7 @@ approval ─► edit ─► re-check length, credit, link ─► X API as @GrokW
 | `grokwire/prompts.py` | Worldwide search and translation instructions |
 | `grokwire/grok.py` | Responses API client, JSON schema, citation extraction |
 | `grokwire/validate.py` | Drops stories with no usable link, and drops links that were not cited when citations exist |
-| `grokwire/sources/` | RSS (including Atom and RDF), Reddit public JSON, YouTube Data API |
+| `grokwire/sources/` | RSS (including Atom and RDF), Reddit public JSON, YouTube (Data API or public channel RSS) |
 | `grokwire/stock.py` | TSLA snapshot. A failure is reported on the page and the brief still runs |
 | `grokwire/render.py` | Terminal, Markdown, and one static HTML page |
 | `grokwire/breaking.py` | Poll, cluster, score, tag |
@@ -309,7 +309,7 @@ One digest is one Responses call with search. Scoring and post wording are separ
 
 Default feeds include US outlets and international ones, some of them not in English: Electrek, Teslarati, SpaceNews, The Verge, BBC, The Guardian, DW, France 24, Euronews, Le Monde, Heise, Handelsblatt, SCMP, Al Jazeera, Arab News, The Japan Times, Channel News Asia, and ABC Australia. Regional Google News feeds cover China (Chinese), the Middle East, Asia-Pacific, Latin America, and Africa. A feed that times out or returns HTML is skipped. The brief still runs.
 
-Reddit uses the public JSON listing for r/teslamotors, r/SelfDrivingCars, and r/TeslaLounge. Those items start as rumors. YouTube uses the Data API v3 when `YOUTUBE_API_KEY` is set, for the Tesla and SpaceX channels by default. Add other channels, including FSD channels, in the config with a handle or a channel id. Official channels are tagged confirmed.
+Reddit uses the public JSON listing for r/teslamotors, r/SelfDrivingCars, and r/TeslaLounge. Those items start as rumors. YouTube uses the Data API v3 when `YOUTUBE_API_KEY` is set. Without a key it reads each channel's public RSS feed (`https://www.youtube.com/feeds/videos.xml?channel_id=...`), which needs no key. By default the list is the Tesla and SpaceX channels plus the Tesla/EV YouTubers Christopher follows (Dirty Tesla, Whole Mars Catalog, the Out of Spec Studios channels, and others). The RSS path keeps uploads from the last 48 hours, at most 2 per channel and 10 in total, newest first, and drops "Raw 1x:" copies of an edited upload. Change those limits under `youtube` in the config (`max_age_hours`, `per_channel`, `max_total`). Add channels under `youtube_channels` with a `channel_id`; a handle alone only works with an API key. Creator uploads are credited "via <Creator> on YouTube" and start as rumors, so the draft step leaves them out unless `--include-rumors` is passed. Official channels are tagged confirmed.
 
 Instagram and Facebook are not sources. Their terms do not allow this kind of collection, and GrokWire does not scrape them.
 
@@ -359,7 +359,7 @@ The tests mock the xAI API, the market feed, RSS, Reddit, and YouTube. They cove
 | `XAI_API_KEY` | Required for a live brief |
 | `XAI_MODEL` | Default `grok-4.7` |
 | `XAI_BASE_URL` | Default `https://api.x.ai/v1` |
-| `YOUTUBE_API_KEY` | Optional. YouTube is skipped without it |
+| `YOUTUBE_API_KEY` | Optional. Without it, YouTube channels are read from their public RSS feeds |
 | `X_CLIENT_ID`, `X_CLIENT_SECRET` | OAuth 2.0 Client ID and Secret of the X app. Used to refresh the OAuth 2.0 token |
 | `X_OAUTH2_TOKEN_FILE` | OAuth 2.0 tokens file. Default `.grokwire/x_tokens.json` |
 | `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_SECRET` | OAuth 1.0a tokens for @GrokWire (older apps). Fallback when no OAuth 2.0 tokens file is configured |

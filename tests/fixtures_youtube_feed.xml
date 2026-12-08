@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <title>Whole Mars Catalog</title>
+ <entry>
+  <yt:videoId>new1</yt:videoId>
+  <title>Tesla Self-Driving 15.0.3 First Impressions</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=new1"/>
+  <published>2026-12-08T00:00:23+00:00</published>
+  <media:group><media:description>FSD 15.0.3 drive in Los Angeles.</media:description></media:group>
+ </entry>
+ <entry>
+  <yt:videoId>raw1</yt:videoId>
+  <title>Raw 1x: Tesla Self-Driving 15.0.3 takes me to Silverlake Trader Joe's</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=raw1"/>
+  <published>2026-12-07T23:05:05+00:00</published>
+  <media:group><media:description>Raw footage.</media:description></media:group>
+ </entry>
+ <entry>
+  <yt:videoId>edit1</yt:videoId>
+  <title>Tesla Self-Driving 15.0.3 takes me to Silverlake Trader Joe's</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=edit1"/>
+  <published>2026-12-07T23:04:07+00:00</published>
+  <media:group><media:description>Edited drive.</media:description></media:group>
+ </entry>
+ <entry>
+  <yt:videoId>short1</yt:videoId>
+  <title>Robotaxi reality check #shorts</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/short1"/>
+  <published>2026-12-07T10:00:00+00:00</published>
+  <media:group><media:description>Short.</media:description></media:group>
+ </entry>
+ <entry>
+  <yt:videoId>old1</yt:videoId>
+  <title>Old Tesla video</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=old1"/>
+  <published>2026-12-01T10:00:00+00:00</published>
+  <media:group><media:description>Old.</media:description></media:group>
+ </entry>
+</feed>

@@ -84,6 +84,11 @@ class AppConfig:
     subreddits: list[str] = field(default_factory=list)
     channels: list[Channel] = field(default_factory=list)
     extra_confirmed_domains: list[str] = field(default_factory=list)
+    # YouTube RSS fallback (no API key): keep uploads from the last N hours,
+    # at most M per channel.
+    youtube_max_age_hours: float = 48.0
+    youtube_per_channel: int = 2
+    youtube_max_total: int = 10
     posting: PostingConfig = field(default_factory=PostingConfig)
     watch: WatchConfig = field(default_factory=WatchConfig)
 
@@ -123,9 +128,43 @@ def default_feeds() -> list[Feed]:
 
 
 def default_channels() -> list[Channel]:
+    """Tesla and SpaceX, plus the Tesla/EV YouTubers Christopher follows.
+
+    Every channel has a channel_id so the public RSS feed works without a
+    YouTube API key. Each id was checked against the channel page and its feed
+    title on 2026-12-08. Out of Spec Guide and Out of Spec Podcast now publish
+    as Out of Spec Deals and Out of Spec BITS (same channel ids).
+    """
     return [
-        Channel("Tesla", handle="tesla", official=True),
-        Channel("SpaceX", handle="spacex", official=True),
+        Channel("Tesla", handle="tesla", channel_id="UC5WjFrtBdufl6CZojX3D8dQ", official=True),
+        Channel("SpaceX", handle="spacex", channel_id="UCtI0Hodo5o5dUb67FeUjDeA", official=True),
+        Channel("Dirty Tesla", handle="DirtyTesla", channel_id="UCaBOIBVD_f6eyRRRBRrCz8w"),
+        Channel("Whole Mars Catalog", handle="WholeMars", channel_id="UC64s9c3fmDQ1as6nD83fKOA"),
+        Channel("Joe Tegtmeyer", handle="JoeTegtmeyer", channel_id="UC4UwT7zCc-T_BN9_E45FVNA"),
+        Channel("Chuck Cook", handle="ChuckCook", channel_id="UCwdbsDtaMAh6QXvcbp08YzQ"),
+        Channel("DennisCW", handle="DennisCW", channel_id="UCu_iPFFOMS_kfxMa8SGRp_g"),
+        Channel("AI DRIVR", handle="AIDRIVR", channel_id="UCMXzc5fADodNEdkSbHXZlpg"),
+        Channel("Iowa Tesla Guy", handle="iowatesla", channel_id="UCFOMi555hn7mUDdQYBKQQXA"),
+        Channel("Jeremiah Jones", handle="JremiahJones", channel_id="UCp4OwNM6hPwqB1Tq51Q2SGA"),
+        Channel("Rich Rebuilds", handle="RichRebuilds", channel_id="UCfV0_wbjG8KJADuZT2ct4SA"),
+        Channel("Everyday Chris", handle="EverydayChris", channel_id="UC6xhx04M7BesmhstRzbqE8Q"),
+        Channel("Kim Java", handle="ItsKimJava", channel_id="UCLdTYHvdML-EXsPeiiYJLqA"),
+        Channel("Out of Spec Reviews", handle="OutofSpecReviews", channel_id="UCVRZKu68-4tQIk7_3CJ_wKA"),
+        Channel("Out of Spec Motoring", handle="OutofSpecMotoring", channel_id="UCyIzTVZNIAMY9JhzKc-rriQ"),
+        Channel("Out of Spec Dave", handle="outofspecdave1554", channel_id="UC24YEMb6_pMxCjeRVNF3sEA"),
+        Channel("Out of Spec Detailing", handle="OutofSpecDetailing", channel_id="UCSLky7ZLny5UhJ9bKUaxWFA"),
+        Channel("Out of Spec Deals", handle="outofspecdeals", channel_id="UCV42XO3vqTU2wZxfFi-5DQA"),
+        Channel("Out of Spec BITS", handle="OutofSpecBITS", channel_id="UCvzAhsatPsUkRsxJfY6zB3A"),
+        Channel("CarsWithKev", handle="carswithkevfsd", channel_id="UC2uIqMlYlu0CcnMC_uXD6JQ"),
+        Channel("Brighter with Herbert", handle="BrighterwithHerbert", channel_id="UC4DBLlq1x0AKmip1QJUcbXg"),
+        Channel("Nico Murillo", handle="NicoMurillo", channel_id="UCN9R5KD8MS6GUz3IUWBOnCQ"),
+        Channel("Wham Baam Teslacam", handle="WhamBaamTeslacam", channel_id="UCbMoDtZ6Ani-eyHzCvxeVCw"),
+        Channel("Now You Know", handle="NowYouKnowChannel", channel_id="UCMFmrcGuFNu_59L0pHcR0OA"),
+        Channel("David Moss", handle="DavidMossAI", channel_id="UC0Jn3i_LWIRdYuljWTkAp9w"),
+        Channel("JoshWest247", handle="JoshWest247", channel_id="UC2gLwLvZ8CdhYN9ww7O_CZw"),
+        Channel("Gjeebs", handle="Gjeebs", channel_id="UCC1Mi4fVXKETdFGDlW7rC3w"),
+        Channel("Tesla Flex", handle="TeslaFlex", channel_id="UCIMasKY5YlgzcOmxVW4loaw"),
+        Channel("Farzad", handle="FARZAD-FM", channel_id="UCgbyN_o-Guwpyqfuuz3pyIw"),
     ]
 
 
@@ -178,6 +217,11 @@ def config_to_dict(config: AppConfig) -> dict:
         "subreddits": list(config.subreddits),
         "youtube_channels": [asdict(channel) for channel in config.channels],
         "confirmed_domains": list(config.extra_confirmed_domains),
+        "youtube": {
+            "max_age_hours": config.youtube_max_age_hours,
+            "per_channel": config.youtube_per_channel,
+            "max_total": config.youtube_max_total,
+        },
         "watch": asdict(config.watch),
         "posting": asdict(config.posting),
     }
@@ -209,6 +253,14 @@ def load_config(path: Path | None = None) -> AppConfig:
         config.extra_confirmed_domains = [
             str(item).lower() for item in raw.get("confirmed_domains") or []
         ]
+    youtube = raw.get("youtube") or {}
+    if isinstance(youtube, dict):
+        if "max_age_hours" in youtube:
+            config.youtube_max_age_hours = float(youtube["max_age_hours"])
+        if "per_channel" in youtube:
+            config.youtube_per_channel = int(youtube["per_channel"])
+        if "max_total" in youtube:
+            config.youtube_max_total = int(youtube["max_total"])
     watch = raw.get("watch") or {}
     if isinstance(watch, dict):
         if "interval_seconds" in watch:
