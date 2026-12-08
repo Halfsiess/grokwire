@@ -251,11 +251,14 @@ grokwire post approve ID
 grokwire post reject ID
 grokwire post skip ID
 grokwire post restore ID
+grokwire post manual --text TEXT --source-url URL [--yes]
 grokwire recap
 grokwire recap --queue
 grokwire auth status
 grokwire auth import PATH
 ```
+
+`post manual` posts a one-off news post you wrote yourself. It runs the same checks as the queue: 280 weighted characters (each URL counts as 23), a `via <source name or @handle>` credit, and the `--source-url` link in the text. Without `--yes` it prints the text and posts nothing. Posts are recorded as `manual:<slug>-<timestamp>`. Replies (`grokwire reply ...`) are exempt from the source-credit rule.
 
 `digest` prints the brief and, unless you passed a fixture, archives it under `.grokwire/archive/` for the weekly thread. `watch` polls RSS, Reddit, and YouTube, scores new items, and queues confirmed items that clear the score threshold. Rumors are printed and, by default, not queued. `recap` prints a thread and stops. `--queue` sends that thread through the same approval path.
 

@@ -23,7 +23,7 @@ from grokwire.sources import collect_sources
 from grokwire.sources.youtube import collect_creator_stories
 from grokwire.stock import fetch_stock
 from grokwire.store import QueueItem, StateStore
-from grokwire.textutil import weighted_length
+from grokwire.textutil import check_post, sanitize, weighted_length
 from grokwire.xpost.client import auth_mode, make_poster
 from grokwire.xpost.workflow import (
     approve_item,
@@ -31,6 +31,7 @@ from grokwire.xpost.workflow import (
     edit_in_editor,
     format_queue,
     join_thread,
+    post_manual,
     resolve_mode,
     set_status,
 )
@@ -116,6 +117,15 @@ def _parser() -> argparse.ArgumentParser:
     draft.add_argument("--limit", type=int, default=5)
     draft.add_argument("--no-grok", action="store_true", help="use the template instead of asking Grok to word the post")
     draft.set_defaults(func=cmd_post_draft)
+
+    manual = post_sub.add_parser(
+        "manual",
+        help="post a one-off news post written by hand, after the same checks (needs --yes)",
+    )
+    manual.add_argument("--text", required=True, help="the full post text, including 'via <source> <url>'")
+    manual.add_argument("--source-url", required=True, help="the source link, which must appear in --text")
+    manual.add_argument("--yes", action="store_true", help="actually post; without it the text is printed and nothing is sent")
+    manual.set_defaults(func=cmd_post_manual)
 
     recap = sub.add_parser("recap", help="weekly thread from archived briefs (dry-run unless you say otherwise)")
     recap.add_argument("--days", type=int, default=7)
@@ -422,6 +432,30 @@ def cmd_post_review(args) -> int:
                 continue
             print("Choose a, e, r, s, or q.")
     return 0
+
+
+def cmd_post_manual(args) -> int:
+    text = sanitize(args.text or "").strip("\n")
+    print(text)
+    print(f"({weighted_length(text)}/280)")
+    problem = check_post(text, args.source_url)
+    if problem:
+        print(f"not posted: {problem}")
+        return 1
+    if not args.yes:
+        print("not posted: pass --yes after you review the text above")
+        return 1
+    config = _config(args)
+    result = post_manual(
+        text,
+        args.source_url,
+        _poster(),
+        _state(args),
+        config.posting,
+        yes=True,
+    )
+    print(result)
+    return 0 if result.startswith("posted") else 1
 
 
 def cmd_post_draft(args) -> int:

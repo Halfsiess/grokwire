@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 import subprocess
 import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -172,6 +174,53 @@ def _commit_text(
     tweet_id = poster(text, in_reply_to=in_reply_to) if in_reply_to else poster(text)
     store.record_post(identity, url, text, str(tweet_id), when)
     return f"posted {tweet_id}"
+
+
+def manual_identity(text: str, when: datetime) -> str:
+    """'manual:<slug>-<timestamp>' for a one-off post written by hand."""
+    plain = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii").lower()
+    words = re.findall(r"[a-z0-9]+", plain)
+    slug = ""
+    for word in words:
+        candidate = f"{slug}-{word}" if slug else word
+        if len(candidate) > 40:
+            break
+        slug = candidate
+    stamp = when.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"manual:{slug}-{stamp}" if slug else f"manual:{stamp}"
+
+
+def post_manual(
+    text: str,
+    source_url: str,
+    poster,
+    store: StateStore,
+    posting: PostingConfig,
+    *,
+    yes: bool,
+    when: datetime | None = None,
+) -> str:
+    """Post a one-off news post written by hand, after the same checks as the queue.
+
+    Without yes, nothing is sent. The daily cap still applies.
+    """
+    when = when or datetime.now(timezone.utc)
+    text = sanitize(text or "").strip("\n")
+    problem = check_post(text, source_url)
+    if problem:
+        return f"not posted: {problem}"
+    if not yes:
+        return "not posted: pass --yes after you review the text above"
+    return _commit_text(
+        text,
+        url=source_url,
+        identity=manual_identity(text, when),
+        poster=poster,
+        store=store,
+        posting=posting,
+        mode="approve",
+        when=when,
+    )
 
 
 def find_item(items: list[QueueItem], item_id: str) -> QueueItem:

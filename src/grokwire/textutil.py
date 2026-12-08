@@ -39,15 +39,44 @@ def weighted_length(text: str) -> int:
     return total
 
 
+# "via" as a word, then whitespace, then a source name or @handle. The name is
+# the run of non-space tokens up to the end of the line or the next URL, and it
+# has to contain a letter or digit ("via -" and a bare "via @" do not count).
+_CREDIT_RE = re.compile(
+    r"(?<!\w)via\s+(?P<name>(?:(?!https?://)\S+)(?:[ \t]+(?!https?://)\S+)*)",
+    re.IGNORECASE,
+)
+MISSING_CREDIT = "missing source credit (expected 'via <source> <url>')"
+
+
 def has_credit(text: str) -> bool:
-    return re.search(r"\bvia\b", text or "", flags=re.IGNORECASE) is not None
+    """True when the text has "via <source name or @handle>"."""
+    for match in _CREDIT_RE.finditer(text or ""):
+        name = match.group("name")
+        if any(char.isalnum() for char in name):
+            return True
+    return False
+
+
+def check_news_post(text: str) -> str | None:
+    """The source-credit rule for news posts: "via <source>" plus an http(s) URL.
+
+    Replies are exempt; they are checked by check_reply instead.
+    """
+    body = text or ""
+    if not has_credit(body):
+        return MISSING_CREDIT
+    if not extract_urls(body):
+        return "source link is missing"
+    return None
 
 
 def check_post(text: str, source_url: str) -> str | None:
-    """Return a reason not to post, or None when the draft is still safe.
+    """Return a reason not to post a news post, or None when the draft is still safe.
 
-    The original source link has to survive an edit. A replacement link does
-    not count: the credit has to point at the story that was queued.
+    A news post needs "via <source name or @handle>" and a link. The original
+    source link has to survive an edit. A replacement link does not count: the
+    credit has to point at the story that was queued.
     """
     body = (text or "").strip("\n")
     if not body.strip():
@@ -55,14 +84,12 @@ def check_post(text: str, source_url: str) -> str | None:
     length = weighted_length(body)
     if length > 280:
         return f"over the 280-character limit ({length})"
-    if not has_credit(body):
-        return "source credit is missing (keep a 'via ...' credit)"
-    urls = extract_urls(body)
-    if not urls:
-        return "source link is missing"
+    problem = check_news_post(body)
+    if problem:
+        return problem
     from grokwire.urls import normalize_url
 
     wanted = normalize_url(source_url)
-    if not wanted or wanted not in {normalize_url(url) for url in urls}:
+    if not wanted or wanted not in {normalize_url(url) for url in extract_urls(body)}:
         return "original source link is no longer in the post"
     return None
