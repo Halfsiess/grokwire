@@ -39,6 +39,8 @@ class QueueItem:
     posted_count: int = 0
     identity: str = ""
     error: str = ""
+    # Why a human rejected or skipped it (feeds the eval set). Empty when none was given.
+    reason: str = ""
     # Reply drafts (kind == "reply"): the post being answered.
     in_reply_to: str = ""
     target_url: str = ""
@@ -62,6 +64,8 @@ class QueueItem:
             "identity": self.identity or normalize_url(self.url),
             "error": self.error,
         }
+        if self.reason:
+            data["reason"] = self.reason
         if self.in_reply_to:
             data["in_reply_to"] = self.in_reply_to
             data["target_url"] = self.target_url
@@ -86,6 +90,7 @@ class QueueItem:
             posted_count=int(raw.get("posted_count") or 0),
             identity=str(raw.get("identity") or ""),
             error=str(raw.get("error") or ""),
+            reason=str(raw.get("reason") or ""),
             in_reply_to=str(raw.get("in_reply_to") or ""),
             target_url=str(raw.get("target_url") or ""),
             target_author=str(raw.get("target_author") or ""),

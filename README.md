@@ -252,6 +252,9 @@ grokwire post reject ID
 grokwire post skip ID
 grokwire post restore ID
 grokwire post manual --text TEXT --source-url URL [--yes]
+grokwire post reject ID [--reason WHY] [--duplicate-of TWEET_ID] [--block PHRASE]
+grokwire eval [--live] [--strict] [--update-baseline]
+grokwire eval build | add-rule VALUE --reason WHY | rules | remove-rule ID | record ...
 grokwire recap
 grokwire recap --queue
 grokwire auth status
@@ -262,7 +265,32 @@ grokwire auth import PATH
 
 `digest` prints the brief and, unless you passed a fixture, archives it under `.grokwire/archive/` for the weekly thread. `watch` polls RSS, Reddit, and YouTube, scores new items, and queues confirmed items that clear the score threshold. Rumors are printed and, by default, not queued. `recap` prints a thread and stops. `--queue` sends that thread through the same approval path.
 
-`--state-dir` and `--config` work before or after the subcommand.
+`--state-dir`, `--config` and `--evals-dir` work before or after the subcommand.
+
+## Eval set and learning edge
+
+GrokWire keeps a regression set of real decisions and replays it through its own checks, so a bad story that was dropped once stays dropped.
+
+- `evals/stories.jsonl`: one case per line. `good` cases are posted stories (tweet id, text, source, engagement when `analytics.json` has per-post numbers). `junk` cases are drafts that were rejected, skipped, denied or dropped, plus decisions made outside the queue (a duplicate, a deleted post). Every case has a label, a reason, and a date. A skipped draft with no stated reason is recorded as "no reason recorded".
+- `evals/rules.json`: durable block rules (`phrase`, `regex`, or `domain`, each with a reason). **`post draft` and `watch` read this file**, so a story that matches a rule is not drafted. A story whose words mostly repeat something already posted is not drafted either, even from a new link. A post that says "Correction" is never treated as a duplicate.
+- `evals/baseline.json`: the known gaps (junk cases nothing blocks yet).
+
+```bash
+grokwire eval build                               # seed or refresh the set from posted.json, queue.json and known decisions
+grokwire eval                                     # replay every case: pass/fail table and a score, offline, no API calls
+grokwire eval --only-failures                     # just the failing cases
+grokwire eval add-rule "Lucid" --reason "competitor EV, off beat"   # --kind regex|domain, --applies-to story|reply|any
+grokwire eval rules                               # list rules; remove-rule ID deletes one
+grokwire eval record --reason "duplicate" --headline "..." --duplicate-of TWEET_ID   # a decision made outside the queue
+grokwire eval --update-baseline                   # accept today's failures as known gaps
+grokwire eval --live                              # also ask the xAI model to draft each good story (billed; needs XAI_API_KEY)
+```
+
+What a run checks: `check_post` for news posts (the `via <source> <url>` credit and the 280-character limit, where each URL counts 23) or `check_reply` for replies (no source credit needed), then the block rules, then dedupe against posted stories. A good case passes when none of them fires, so a rule that blocks a good story shows up as a false positive. A junk case passes when one fires (the named one, if the case says which). `build` never overwrites a case you edited, and it does not change `queue.json` or `posted.json`.
+
+Exit code: 1 when a case fails that is not in `baseline.json` (a regression), when `--live` finds a bad model draft, or on any failure with `--strict`. A newly rejected draft that no rule blocks yet counts as a regression until you add a rule or update the baseline.
+
+The feedback loop is automatic. `post reject ID` and `post skip ID` (and `r`/`s` in `post review`, which asks for a reason) append the draft to `evals/stories.jsonl` as junk with the reason, and save the reason on the queue item. `--duplicate-of TWEET_ID` marks it as a duplicate, and `--block PHRASE` also writes a rule. `post restore ID` removes the case again. Commit `evals/` to keep the history.
 
 ## Architecture
 
@@ -375,6 +403,7 @@ The tests mock the xAI API, the market feed, RSS, Reddit, and YouTube. They cove
 
 ```text
 src/grokwire/          package and the grokwire command
+evals/                 eval set (stories.jsonl), block rules (rules.json), known gaps (baseline.json)
 tests/                 mocked unit tests
 examples/sample_bundle.json
 examples/sample.html

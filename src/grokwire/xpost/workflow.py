@@ -19,6 +19,7 @@ from pathlib import Path
 
 from grokwire.config import PostingConfig
 from grokwire.errors import ConfigError, EditorAbort, XApiError
+from grokwire.filters import RuleSet, duplicate_of_posted
 from grokwire.models import StockSnapshot, Story
 from grokwire.quality import DRAFTABLE_QUALITIES
 from grokwire.store import QueueItem, StateStore
@@ -29,6 +30,7 @@ from grokwire.xpost.stocktag import add_stock_tag, is_stock_story, stock_tag
 
 MODES = ("approve", "dry-run", "auto")
 REPLY_DAILY_CAP = 15
+FEEDBACK_STATUSES = frozenset({"rejected", "skipped", "denied", "dropped"})
 
 
 def resolve_mode(explicit: str | None = None, env: str | None = None) -> str:
@@ -79,12 +81,14 @@ def draft_stories(
     include_rumors: bool = False,
     limit: int = 5,
     stock: StockSnapshot | None = None,
+    rules: RuleSet | None = None,
 ) -> list[str]:
     """Draft posts. Stock-related stories get a `$TSLA price (change)` tag from `stock`."""
     when = when or datetime.now(timezone.utc)
     tag = stock_tag(stock)
     queue = store.load_queue()
     posted = store.posted_identities()
+    posted_entries = store.load_posted()
     messages: list[str] = []
     drafted = 0
     for story in stories:
@@ -98,6 +102,17 @@ def draft_stories(
         if identity in posted or tracked(queue, identity, story.headline):
             messages.append(f"already tracked: {story.headline}")
             continue
+        repeat = duplicate_of_posted(
+            posted_entries, url=story.url, identity=identity, headline=story.headline, text=story.summary
+        )
+        if repeat:
+            messages.append(f"already posted (tweet {repeat.get('tweet_id')}): {story.headline}")
+            continue
+        if rules is not None:
+            rule = rules.blocked_by(story.headline, story.summary, story.url)
+            if rule:
+                messages.append(f"blocked by rule {rule.id} ({rule.reason}): {story.headline}")
+                continue
         text = compose_story(story, client)
         if tag and is_stock_story(story):
             text = add_stock_tag(text, tag, story.url)
@@ -230,14 +245,58 @@ def find_item(items: list[QueueItem], item_id: str) -> QueueItem:
     raise ConfigError(f"no queued post with id {item_id}")
 
 
-def set_status(store: StateStore, item_id: str, status: str) -> str:
+def set_status(
+    store: StateStore,
+    item_id: str,
+    status: str,
+    *,
+    reason: str = "",
+    duplicate_of: str = "",
+    evals_dir=None,
+    block: str = "",
+) -> str:
+    """Change a queued item's status.
+
+    The learning edge: rejecting or skipping a draft appends it to the eval set
+    (``evals/stories.jsonl``) with the reason, when ``evals_dir`` is given.
+    ``block`` also adds a phrase rule so the same kind of story is not drafted again.
+    Restoring a draft takes its junk case back out.
+    """
     items = store.load_queue()
     item = find_item(items, item_id)
     if item.status == "posted":
         return f"{item_id} was already posted"
+    previous = item.status
     item.status = status
+    if reason:
+        item.reason = reason.strip()
     store.save_queue(items)
-    return f"{status} {item_id}"
+    message = f"{status} {item_id}"
+    if evals_dir is not None:
+        from grokwire import evals as evals_module
+
+        if status in FEEDBACK_STATUSES:
+            case = evals_module.record_feedback(evals_dir, item, reason=reason, duplicate_of=duplicate_of)
+            message += f" (added to the eval set as {case.id}: {case.reason})"
+            if block:
+                rules = RuleSet.load(evals_dir)
+                try:
+                    rule = rules.add(
+                        "phrase",
+                        block,
+                        reason or f"{status} draft {item_id}",
+                        applies_to="reply" if item.kind == "reply" else "story",
+                        origin="feedback",
+                    )
+                except ConfigError as exc:
+                    message += f"; no new rule: {exc}"
+                else:
+                    rules.save()
+                    message += f"; blocking phrase {block!r} as rule {rule.id}"
+        elif status == "pending" and previous in FEEDBACK_STATUSES:
+            if evals_module.forget_feedback(evals_dir, item_id):
+                message += " (removed from the eval set)"
+    return message
 
 
 def approve_item(

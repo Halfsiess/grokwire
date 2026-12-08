@@ -10,10 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from grokwire import TAGLINE
+from grokwire import evals as evals_module
 from grokwire.breaking import pull_once, render_alert, story_from_alert
 from grokwire.config import AppConfig, load_config, posting_label, write_default_config
 from grokwire.digest import build_digest, digest_from_fixture
 from grokwire.dotenv import load_dotenv
+from grokwire.filters import RuleSet, evals_dir_from_env, validate_rule
 from grokwire.errors import ConfigError, EditorAbort, GrokError, XApiError
 from grokwire.grok import DEFAULT_MODEL, GrokClient
 from grokwire.http import urllib_transport
@@ -42,10 +44,18 @@ _POSTING_HELP = (
 )
 
 
+def _feedback_args(command) -> None:
+    command.add_argument("id")
+    command.add_argument("--reason", default="", help="why; recorded with the eval case")
+    command.add_argument("--duplicate-of", default="", metavar="TWEET_ID", help="the posted tweet this repeats")
+    command.add_argument("--block", default="", metavar="PHRASE", help="also block drafts that mention this phrase")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="grokwire", description=TAGLINE)
     parser.add_argument("--state-dir", default=os.environ.get("GROKWIRE_STATE_DIR", ".grokwire"))
     parser.add_argument("--config", default=None)
+    parser.add_argument("--evals-dir", default=None, help="eval set and block rules (default evals, or GROKWIRE_EVALS_DIR)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     digest = sub.add_parser("digest", help="build today's brief")
@@ -98,12 +108,12 @@ def _parser() -> argparse.ArgumentParser:
     approve.add_argument("--yes", action="store_true", help="post after a passing check without a second prompt")
     approve.set_defaults(func=cmd_post_approve)
 
-    reject = post_sub.add_parser("reject", help="drop a queued post")
-    reject.add_argument("id")
+    reject = post_sub.add_parser("reject", help="drop a queued post (it joins the eval set as junk)")
+    _feedback_args(reject)
     reject.set_defaults(func=lambda args: _status_cmd(args, "rejected"))
 
-    skip = post_sub.add_parser("skip", help="set a queued post aside without posting")
-    skip.add_argument("id")
+    skip = post_sub.add_parser("skip", help="set a queued post aside without posting (it joins the eval set as junk)")
+    _feedback_args(skip)
     skip.set_defaults(func=lambda args: _status_cmd(args, "skipped"))
 
     restore = post_sub.add_parser("restore", help="put a skipped post back in the queue")
@@ -126,6 +136,8 @@ def _parser() -> argparse.ArgumentParser:
     manual.add_argument("--source-url", required=True, help="the source link, which must appear in --text")
     manual.add_argument("--yes", action="store_true", help="actually post; without it the text is printed and nothing is sent")
     manual.set_defaults(func=cmd_post_manual)
+
+    _add_eval_parser(sub)
 
     recap = sub.add_parser("recap", help="weekly thread from archived briefs (dry-run unless you say otherwise)")
     recap.add_argument("--days", type=int, default=7)
@@ -304,6 +316,7 @@ def cmd_watch(args) -> int:
             include_rumors=args.include_rumors,
             limit=8,
             stock=stock,
+            rules=RuleSet.load(args.evals_dir),
         )
         for message in messages:
             print(message)
@@ -345,7 +358,17 @@ def cmd_post_list(args) -> int:
 
 
 def _status_cmd(args, status: str) -> int:
-    print(set_status(_state(args), args.id, status))
+    print(
+        set_status(
+            _state(args),
+            args.id,
+            status,
+            reason=getattr(args, "reason", "") or "",
+            duplicate_of=getattr(args, "duplicate_of", "") or "",
+            evals_dir=evals_dir_from_env(args.evals_dir),
+            block=getattr(args, "block", "") or "",
+        )
+    )
     return 0
 
 
@@ -405,11 +428,13 @@ def cmd_post_review(args) -> int:
                 return 0
             if choice in {"q", "quit"}:
                 return 0
-            if choice in {"s", "skip"}:
-                print(set_status(store, item.id, "skipped"))
-                break
-            if choice in {"r", "reject"}:
-                print(set_status(store, item.id, "rejected"))
+            if choice in {"s", "skip", "r", "reject"}:
+                status = "skipped" if choice in {"s", "skip"} else "rejected"
+                try:
+                    why = input("Why? (optional, feeds the eval set) > ").strip()
+                except EOFError:
+                    why = ""
+                print(set_status(store, item.id, status, reason=why, evals_dir=evals_dir_from_env(args.evals_dir)))
                 break
             if choice in {"a", "approve", "e", "edit"}:
 
@@ -482,6 +507,7 @@ def cmd_post_draft(args) -> int:
         include_rumors=args.include_rumors,
         limit=args.limit,
         stock=digest.stock,
+        rules=RuleSet.load(args.evals_dir),
     )
     for message in messages:
         print(message)
@@ -707,13 +733,172 @@ def cmd_auth_import(args) -> int:
     return 0
 
 
+def _add_eval_parser(sub) -> None:
+    ev = sub.add_parser(
+        "eval",
+        help="replay the eval set through GrokWire's real checks (offline); build, add-rule, record",
+        description="Without a subcommand: run every case in evals/stories.jsonl and print pass/fail. "
+        "Exit 1 on a regression (a failing case that is not in evals/baseline.json).",
+    )
+    ev.add_argument("--live", action="store_true", help="also ask the xAI model to draft each good story (paid; needs XAI_API_KEY)")
+    ev.add_argument("--strict", action="store_true", help="exit 1 on any failing case, known gaps included")
+    ev.add_argument("--update-baseline", action="store_true", help="record the current failures as known gaps")
+    ev.add_argument("--only-failures", action="store_true", help="print only failing cases")
+    ev.set_defaults(func=cmd_eval)
+    ev_sub = ev.add_subparsers(dest="eval_cmd", required=False)
+
+    build = ev_sub.add_parser("build", help="seed evals/stories.jsonl from posted.json, queue.json and known decisions")
+    build.add_argument("--no-known", action="store_true", help="skip the built-in Dec 8 decisions")
+    build.set_defaults(func=cmd_eval_build)
+
+    add_rule = ev_sub.add_parser("add-rule", help="add a block rule that drafting reads; needs a reason")
+    add_rule.add_argument("value", help="the phrase, regex, or domain to block")
+    add_rule.add_argument("--reason", required=True)
+    add_rule.add_argument("--kind", choices=("phrase", "regex", "domain"), default="phrase")
+    add_rule.add_argument("--applies-to", choices=("story", "reply", "any"), default="story")
+    add_rule.set_defaults(func=cmd_eval_add_rule)
+
+    rules = ev_sub.add_parser("rules", help="list the block rules")
+    rules.set_defaults(func=cmd_eval_rules)
+
+    remove = ev_sub.add_parser("remove-rule", help="delete a block rule by id")
+    remove.add_argument("id")
+    remove.set_defaults(func=cmd_eval_remove_rule)
+
+    record = ev_sub.add_parser("record", help="add a decision made outside the queue (a dropped duplicate, a deleted post)")
+    record.add_argument("--label", choices=("good", "junk"), default="junk")
+    record.add_argument("--headline", default="")
+    record.add_argument("--text", default="")
+    record.add_argument("--url", default="")
+    record.add_argument("--reason", required=True)
+    record.add_argument("--date", default=None, help="YYYY-MM-DD (default today, UTC)")
+    record.add_argument("--duplicate-of", default="", metavar="TWEET_ID")
+    record.add_argument("--tweet-id", default="")
+    record.add_argument("--expect", choices=("check_post", "rules", "dedupe"), default="")
+    record.add_argument("--id", default="")
+    record.set_defaults(func=cmd_eval_record)
+
+
+def cmd_eval_build(args) -> int:
+    store = _state(args)
+    evals_dir = evals_dir_from_env(args.evals_dir)
+    cases, added = evals_module.build_cases(store, evals_dir, known=not args.no_known)
+    path = evals_module.save_cases(cases, evals_dir)
+    good = sum(1 for case in cases if case.label == "good")
+    print(f"wrote {path}: {len(cases)} cases ({good} good, {len(cases) - good} junk)")
+    print(f"added this run: {added['good']} good, {added['junk']} junk")
+    return 0
+
+
+def cmd_eval(args) -> int:
+    if getattr(args, "eval_cmd", None):
+        return args.func(args)
+    store = _state(args)
+    evals_dir = evals_dir_from_env(args.evals_dir)
+    cases = evals_module.load_cases(evals_dir)
+    if not cases:
+        raise ConfigError(f"no cases in {evals_module.stories_path(evals_dir)}. Run: grokwire eval build")
+    rules = RuleSet.load(evals_dir)
+    posted = store.load_posted()
+    results = evals_module.run_eval(cases, posted, rules)
+    shown = [r for r in results if not r.passed] if args.only_failures else results
+    if shown:
+        print(evals_module.format_table(shown))
+        print()
+    baseline = evals_module.load_baseline(evals_dir)
+    if args.update_baseline:
+        failing = {r.case.id for r in results if not r.passed}
+        path = evals_module.save_baseline(failing, evals_dir)
+        print(f"baseline updated: {len(failing)} known gaps in {path}")
+        baseline = failing
+    summary = evals_module.summarize(results, baseline)
+    print(evals_module.format_summary(summary))
+    live_failed = 0
+    if args.live:
+        key = os.environ.get("XAI_API_KEY", "")
+        if not key:
+            raise ConfigError("--live needs XAI_API_KEY (this calls the xAI API and is billed)")
+        client = GrokClient(
+            key,
+            model=os.environ.get("XAI_MODEL") or DEFAULT_MODEL,
+            base_url=os.environ.get("XAI_BASE_URL") or "https://api.x.ai/v1",
+            reasoning_effort=os.environ.get("XAI_REASONING_EFFORT") or "",
+        )
+        problems = evals_module.live_check(cases, client, posted, rules)
+        live_failed = len(problems)
+        print(f"live: {live_failed} model draft(s) failed the checks")
+        for case_id, problem in problems:
+            print(f"  {case_id}: {problem}")
+    if summary.regressions or live_failed or (args.strict and summary.failures):
+        return 1
+    return 0
+
+
+def cmd_eval_add_rule(args) -> int:
+    problem = validate_rule(args.kind, args.value, args.reason, args.applies_to)
+    if problem:
+        raise ConfigError(problem)
+    evals_dir = evals_dir_from_env(args.evals_dir)
+    rules = RuleSet.load(evals_dir)
+    rule = rules.add(args.kind, args.value, args.reason, applies_to=args.applies_to)
+    rules.save()
+    print(f"added {rule.id}: {rule.kind} {rule.value!r} ({rule.reason}) -> {rules.path}")
+    return 0
+
+
+def cmd_eval_rules(args) -> int:
+    rules = RuleSet.load(evals_dir_from_env(args.evals_dir))
+    if not rules.rules:
+        print("no rules yet. Add one with: grokwire eval add-rule PHRASE --reason WHY")
+    for rule in rules.rules:
+        print(f"{rule.id}  {rule.kind:<6} {rule.applies_to:<5} {rule.value!r}  {rule.reason}  [{rule.origin}, {rule.added}]")
+    return 0
+
+
+def cmd_eval_remove_rule(args) -> int:
+    rules = RuleSet.load(evals_dir_from_env(args.evals_dir))
+    rule = rules.remove(args.id)
+    rules.save()
+    print(f"removed {rule.id}: {rule.value!r}")
+    return 0
+
+
+def cmd_eval_record(args) -> int:
+    evals_dir = evals_dir_from_env(args.evals_dir)
+    when = datetime.now(timezone.utc)
+    date = args.date or when.strftime("%Y-%m-%d")
+    case = evals_module.Case(
+        id=args.id or f"{args.label}-{when.strftime('%Y%m%dT%H%M%S')}",
+        label=args.label,
+        date=date,
+        at=f"{date}T00:00:00Z" if args.date else when.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        headline=args.headline,
+        text=args.text,
+        url=args.url,
+        source=evals_module.credit_name(args.text),
+        reason=args.reason,
+        origin="recorded",
+        tweet_id=args.tweet_id,
+        duplicate_of=args.duplicate_of,
+        expect=args.expect or ("dedupe" if args.duplicate_of else ""),
+    )
+    problem = evals_module.validate_case(case)
+    if problem:
+        raise ConfigError(problem)
+    cases = evals_module.load_cases(evals_dir)
+    evals_module.upsert_case(cases, case)
+    evals_module.save_cases(cases, evals_dir)
+    print(f"recorded {case.id} as {case.label}: {case.reason}")
+    return 0
+
+
 def normalize_piece(text: str) -> str:
     return " ".join(text.split())[:40]
 
 
 def _hoist_globals(argv: list[str]) -> list[str]:
-    """Let --state-dir and --config sit before or after the subcommand."""
-    flags = {"--state-dir", "--config"}
+    """Let --state-dir, --config and --evals-dir sit before or after the subcommand."""
+    flags = {"--state-dir", "--config", "--evals-dir"}
     pulled: list[str] = []
     rest: list[str] = []
     index = 0
