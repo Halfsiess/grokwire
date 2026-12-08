@@ -53,6 +53,12 @@ The X tokens in `.env` have to belong to @GrokWire. GrokWire posts as the user t
 
 Two limits sit on top of approval. A daily cap applies to every send (default 12). A minimum gap between sends applies to auto mode, so confirming a thread yourself is not stalled by that gap. The same story is not posted twice. Posted links are stored in `.grokwire/posted.json`.
 
+### TSLA tag on stock posts
+
+Only stock-related drafts get a compact TSLA tag at the end, for example `$TSLA 412.35 (+1.2%)`. A draft counts as stock-related when the watch scorer filed it under `tsla`, when it is the TSLA price-move alert, or when its headline or summary is clearly about Tesla's shares, stock, market cap, or earnings. Other Tesla posts (FSD, robotaxi, Optimus, and so on) do not get it.
+
+The price is the Nasdaq snapshot from the same brief (`grokwire post draft`) or the same poll (`grokwire watch`). If that snapshot is missing or not ok, the tag is left off. The tag counts toward the 280-character limit. If it would push the post over, GrokWire shortens the lead text and keeps the `via` credit and the source link. If it still does not fit, the tag is omitted. You can still edit or remove the tag when you approve.
+
 Label @GrokWire as an automated account in its bio. X's automation rules are at <https://help.x.com/en/rules-and-policies/x-automation>.
 
 ## Posting to X: OAuth 2.0 setup

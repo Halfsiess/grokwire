@@ -17,11 +17,12 @@ from pathlib import Path
 
 from grokwire.config import PostingConfig
 from grokwire.errors import ConfigError, EditorAbort
-from grokwire.models import Story
+from grokwire.models import StockSnapshot, Story
 from grokwire.store import QueueItem, StateStore
 from grokwire.textutil import check_post, sanitize, weighted_length
 from grokwire.urls import normalize_url
 from grokwire.xpost.compose import compose_story, credit_for_name
+from grokwire.xpost.stocktag import add_stock_tag, is_stock_story, stock_tag
 
 MODES = ("approve", "dry-run", "auto")
 
@@ -73,8 +74,11 @@ def draft_stories(
     when: datetime | None = None,
     include_rumors: bool = False,
     limit: int = 5,
+    stock: StockSnapshot | None = None,
 ) -> list[str]:
+    """Draft posts. Stock-related stories get a `$TSLA price (change)` tag from `stock`."""
     when = when or datetime.now(timezone.utc)
+    tag = stock_tag(stock)
     queue = store.load_queue()
     posted = store.posted_identities()
     messages: list[str] = []
@@ -91,6 +95,8 @@ def draft_stories(
             messages.append(f"already tracked: {story.headline}")
             continue
         text = compose_story(story, client)
+        if tag and is_stock_story(story):
+            text = add_stock_tag(text, tag, story.url)
         problem = check_post(text, story.url)
         if problem:
             messages.append(f"could not draft {story.headline}: {problem}")

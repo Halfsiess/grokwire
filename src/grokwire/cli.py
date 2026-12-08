@@ -265,6 +265,7 @@ def cmd_watch(args) -> int:
             poster=_poster() if mode == "auto" else None,
             include_rumors=args.include_rumors,
             limit=8,
+            stock=stock,
         )
         for message in messages:
             print(message)
@@ -408,6 +409,7 @@ def cmd_post_draft(args) -> int:
         poster=_poster() if mode == "auto" else None,
         include_rumors=args.include_rumors,
         limit=args.limit,
+        stock=digest.stock,
     )
     for message in messages:
         print(message)

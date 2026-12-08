@@ -33,6 +33,8 @@ class Story:
     original_language: str = "en"
     original_title: str = ""
     identity: str = ""
+    # Watch score category (for example "tsla"). Brief stories leave it empty.
+    category: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -40,6 +42,7 @@ class Story:
     @classmethod
     def from_dict(cls, raw: dict) -> Story:
         return cls(
+            category=str(raw.get("category") or ""),
             headline=str(raw.get("headline") or ""),
             summary=str(raw.get("summary") or ""),
             url=str(raw.get("url") or ""),

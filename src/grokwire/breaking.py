@@ -138,6 +138,7 @@ def story_from_alert(alert: Alert) -> Story:
         original_language=item.language or "en",
         original_title=item.original_title,
         identity=identity_of(item),
+        category=alert.category,
     )
 
 
