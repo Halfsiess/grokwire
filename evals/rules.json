@@ -4,7 +4,7 @@
       "id": "r1",
       "kind": "phrase",
       "value": "Rivian",
-      "reason": "Competitor EV content outside the Tesla/SpaceX/xAI beat. Inferred from the skipped Dec 8 drafts (no reason was recorded); confirm or remove with: grokwire eval remove-rule ID",
+      "reason": "Competitor EV content outside the Tesla/SpaceX/xAI beat. Confirmed by Christopher on Dec 8, 2026: GrokWire is Elon-focused.",
       "added": "2026-12-08",
       "applies_to": "story",
       "origin": "manual"
@@ -13,7 +13,7 @@
       "id": "r2",
       "kind": "phrase",
       "value": "Lucid",
-      "reason": "Competitor EV content outside the Tesla/SpaceX/xAI beat. Inferred from the skipped Dec 8 drafts (no reason was recorded); confirm or remove with: grokwire eval remove-rule ID",
+      "reason": "Competitor EV content outside the Tesla/SpaceX/xAI beat. Confirmed by Christopher on Dec 8, 2026: GrokWire is Elon-focused.",
       "added": "2026-12-08",
       "applies_to": "story",
       "origin": "manual"
