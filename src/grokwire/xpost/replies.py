@@ -311,6 +311,7 @@ def draft_replies(
     now: datetime | None = None,
     dry_run: bool = False,
     max_attempts: int = 8,
+    reviewer=None,
 ) -> DraftResult:
     now = now or datetime.now(timezone.utc)
     notes: list[str] = []
@@ -377,6 +378,10 @@ def draft_replies(
         taken.add(item.id)
         queued.append(item)
         notes.append(f"queued {item.id} -> @{cand.author}: {note}")
+        if reviewer is not None and not dry_run:
+            from grokwire.xpost.workflow import _attach_review
+
+            notes.extend(_attach_review(item, reviewer))
     if queued and not dry_run:
         store.save_queue(queue + queued)
     return DraftResult(queued, notes)

@@ -47,6 +47,8 @@ class QueueItem:
     target_author: str = ""
     target_text: str = ""
     api_replyable: bool | None = None
+    # Advisory Grok pre-check (grokwire.ai). Never read by check_post or the approval flow.
+    ai_review: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         data = {
@@ -72,6 +74,8 @@ class QueueItem:
             data["target_author"] = self.target_author
             data["target_text"] = self.target_text
             data["api_replyable"] = self.api_replyable
+        if self.ai_review:
+            data["ai_review"] = self.ai_review
         return data
 
     @classmethod
@@ -96,6 +100,7 @@ class QueueItem:
             target_author=str(raw.get("target_author") or ""),
             target_text=str(raw.get("target_text") or ""),
             api_replyable=raw.get("api_replyable") if isinstance(raw.get("api_replyable"), bool) else None,
+            ai_review=dict(raw["ai_review"]) if isinstance(raw.get("ai_review"), dict) else {},
         )
 
 
@@ -114,6 +119,17 @@ class StateStore:
 
     def save_queue(self, items: list[QueueItem]) -> None:
         save_json(self.queue_path, {"items": [item.to_dict() for item in items]})
+
+    def set_ai_review(self, item_id: str, review: dict) -> bool:
+        """Attach an advisory review to one item. Reloads the queue first so a slow
+        review never overwrites changes made while it ran. Returns False if the item is gone."""
+        items = self.load_queue()
+        for item in items:
+            if item.id == item_id:
+                item.ai_review = dict(review)
+                self.save_queue(items)
+                return True
+        return False
 
     def load_posted(self) -> list[dict]:
         raw = load_json(self.posted_path, {"posts": []})

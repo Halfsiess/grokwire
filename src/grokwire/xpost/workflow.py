@@ -82,6 +82,7 @@ def draft_stories(
     limit: int = 5,
     stock: StockSnapshot | None = None,
     rules: RuleSet | None = None,
+    reviewer=None,
 ) -> list[str]:
     """Draft posts. Stock-related stories get a `$TSLA price (change)` tag from `stock`."""
     when = when or datetime.now(timezone.utc)
@@ -140,6 +141,7 @@ def draft_stories(
             )
             queue.append(item)
             messages.append(f"queued {item.id}: {story.headline}")
+            messages.extend(_attach_review(item, reviewer, story.summary))
             drafted += 1
             continue
         result = _commit_text(
@@ -159,6 +161,22 @@ def draft_stories(
     if drafted == 0 and not messages:
         messages.append("nothing new to draft")
     return messages
+
+
+def _attach_review(item: QueueItem, reviewer, summary: str = "") -> list[str]:
+    """Run the advisory reviewer on a new draft. Any failure leaves the item exactly as drafted."""
+    if reviewer is None:
+        return []
+    from grokwire.ai import review_line
+
+    try:
+        review, note = reviewer(item, summary)
+    except Exception as exc:  # a reviewer bug must never lose a draft
+        return [f"  AI review failed ({type(exc).__name__})"]
+    if review:
+        item.ai_review = review
+        return ["  " + review_line(review)]
+    return ["  " + note] if note else []
 
 
 def _commit_text(
@@ -470,6 +488,10 @@ def format_queue(items: list[QueueItem]) -> str:
         if len(preview) > 72:
             preview = preview[:71] + "…"
         lines.append(f"{item.id}  {item.status:<9} {length:>3}/280  {preview}")
+        if item.ai_review:
+            from grokwire.ai import review_line
+
+            lines.append("    " + review_line(item.ai_review))
     return "\n".join(lines)
 
 

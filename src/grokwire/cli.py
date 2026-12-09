@@ -11,6 +11,7 @@ from pathlib import Path
 
 from grokwire import TAGLINE
 from grokwire import evals as evals_module
+from grokwire.ai import review_line
 from grokwire.breaking import pull_once, render_alert, story_from_alert
 from grokwire.config import AppConfig, load_config, posting_label, write_default_config
 from grokwire.digest import build_digest, digest_from_fixture
@@ -51,6 +52,23 @@ def _feedback_args(command) -> None:
     command.add_argument("--block", default="", metavar="PHRASE", help="also block drafts that mention this phrase")
 
 
+def _ai_review_flag(command) -> None:
+    command.add_argument(
+        "--no-ai-review",
+        action="store_true",
+        help="skip the advisory Grok pre-check of new drafts (also off when ai_review.enabled is false)",
+    )
+
+
+def _reviewer(args, config, store):
+    """The advisory pre-check for new drafts, or None when it is off or cannot run."""
+    if getattr(args, "no_ai_review", False) or not config.ai_review.enabled:
+        return None
+    from grokwire.ai import make_reviewer
+
+    return make_reviewer(store)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="grokwire", description=TAGLINE)
     parser.add_argument("--state-dir", default=os.environ.get("GROKWIRE_STATE_DIR", ".grokwire"))
@@ -79,6 +97,7 @@ def _parser() -> argparse.ArgumentParser:
     watch.add_argument("--auto", action="store_true")
     watch.add_argument("--no-queue", action="store_true", help="print alerts only; do not draft posts")
     watch.add_argument("--include-rumors", action="store_true")
+    _ai_review_flag(watch)
     watch.set_defaults(func=cmd_watch)
 
     feeds = sub.add_parser("feeds", help="print the configured source list")
@@ -126,7 +145,18 @@ def _parser() -> argparse.ArgumentParser:
     draft.add_argument("--include-rumors", action="store_true")
     draft.add_argument("--limit", type=int, default=5)
     draft.add_argument("--no-grok", action="store_true", help="use the template instead of asking Grok to word the post")
+    _ai_review_flag(draft)
     draft.set_defaults(func=cmd_post_draft)
+
+    ai_review = post_sub.add_parser(
+        "ai-review",
+        help="advisory Grok pre-check of queued drafts (flags duplicates, Rivian/Lucid, off-topic, unsupported claims)",
+        description="Saves an ai_review note on each draft. It never edits, approves or posts anything.",
+    )
+    ai_review.add_argument("ids", nargs="*", help="queue ids to review; omit to review every pending draft")
+    ai_review.add_argument("--force", action="store_true", help="redo drafts that already have a review")
+    ai_review.add_argument("--dry-run", action="store_true", help="show the reviews without saving them")
+    ai_review.set_defaults(func=cmd_post_ai_review)
 
     manual = post_sub.add_parser(
         "manual",
@@ -157,6 +187,7 @@ def _parser() -> argparse.ArgumentParser:
     reply_draft.add_argument("--max-age-hours", type=float, default=3.0)
     reply_draft.add_argument("--accounts", default=None, help="comma-separated handles to watch instead of the default list")
     reply_draft.add_argument("--dry-run", action="store_true", help="print the drafts and do not queue them")
+    _ai_review_flag(reply_draft)
     reply_draft.set_defaults(func=cmd_reply_draft)
     reply_mark = reply_sub.add_parser("mark-posted", help="record a reply you posted by hand in the browser")
     reply_mark.add_argument("id")
@@ -317,6 +348,7 @@ def cmd_watch(args) -> int:
             limit=8,
             stock=stock,
             rules=RuleSet.load(args.evals_dir),
+            reviewer=_reviewer(args, config, store) if mode == "approve" else None,
         )
         for message in messages:
             print(message)
@@ -508,6 +540,7 @@ def cmd_post_draft(args) -> int:
         limit=args.limit,
         stock=digest.stock,
         rules=RuleSet.load(args.evals_dir),
+        reviewer=_reviewer(args, config, store) if mode == "approve" else None,
     )
     for message in messages:
         print(message)
@@ -631,6 +664,7 @@ def cmd_reply_draft(args) -> int:
             limit=max(1, min(args.limit, 3)),
             max_age_hours=args.max_age_hours,
             dry_run=args.dry_run,
+            reviewer=None if args.dry_run else _reviewer(args, _config(args), store),
         )
     except XApiError as exc:
         print("error: " + explain_error(exc, "tweet.read users.read"), file=sys.stderr)
@@ -644,12 +678,23 @@ def cmd_reply_draft(args) -> int:
         print(f"  their post: {item.target_text[:200]}")
         print(f"  reply ({weighted_length(item.text)}/280, {route}):")
         print(f"  {item.text}")
+        if item.ai_review:
+            print("  " + review_line(item.ai_review))
     print()
     if args.dry_run:
         print("Dry run: nothing was queued, nothing was posted.")
     else:
         print(f"Queued {len(result.queued)} pending reply draft(s). Nothing was posted to X.")
         print("Review with: grokwire post list     Send with: grokwire post approve ID")
+    return 0
+
+
+def cmd_post_ai_review(args) -> int:
+    from grokwire.ai import review_existing
+
+    for line in review_existing(_state(args), args.ids or None, force=args.force, dry_run=args.dry_run):
+        print(line)
+    print("Advisory only: nothing was edited, approved or posted.")
     return 0
 
 

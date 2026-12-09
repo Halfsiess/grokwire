@@ -79,6 +79,13 @@ class WatchConfig:
 
 
 @dataclass
+class AiReviewConfig:
+    """Advisory Grok pre-check of new drafts (grokwire.ai). It never blocks or posts anything."""
+
+    enabled: bool = True
+
+
+@dataclass
 class AppConfig:
     feeds: list[Feed] = field(default_factory=list)
     subreddits: list[str] = field(default_factory=list)
@@ -91,6 +98,7 @@ class AppConfig:
     youtube_max_total: int = 10
     posting: PostingConfig = field(default_factory=PostingConfig)
     watch: WatchConfig = field(default_factory=WatchConfig)
+    ai_review: AiReviewConfig = field(default_factory=AiReviewConfig)
 
 
 def default_feeds() -> list[Feed]:
@@ -224,6 +232,7 @@ def config_to_dict(config: AppConfig) -> dict:
         },
         "watch": asdict(config.watch),
         "posting": asdict(config.posting),
+        "ai_review": asdict(config.ai_review),
     }
 
 
@@ -283,6 +292,9 @@ def load_config(path: Path | None = None) -> AppConfig:
             config.posting.daily_cap = int(posting["daily_cap"])
         if "min_seconds_between_posts" in posting:
             config.posting.min_seconds_between_posts = int(posting["min_seconds_between_posts"])
+    ai_review = raw.get("ai_review") or {}
+    if isinstance(ai_review, dict) and "enabled" in ai_review:
+        config.ai_review.enabled = bool(ai_review["enabled"])
     return config
 
 

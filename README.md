@@ -10,7 +10,7 @@ Posts are drafted for **@GrokWire**, the account run by **@halfintelligens**. No
 
 1. Clone the repo and enter it.
 2. Create a virtualenv and activate it: `python3 -m venv .venv && source .venv/bin/activate`
-3. Install it: `pip install -e .`
+3. Install it: `pip install -e .` (add the Grok pre-check with `pip install -e '.[ai]'`)
 4. Copy the env file and set the key: `cp .env.example .env`, then set `XAI_API_KEY`.
 5. Build a brief: `grokwire digest --html output/index.html --md output/digest.md`
 6. To post to X, set up OAuth 2.0 as described in [Posting to X: OAuth 2.0 setup](#posting-to-x-oauth-20-setup). Building a brief does not need it.
@@ -244,7 +244,8 @@ grokwire digest [--html PATH] [--md PATH] [--fixture PATH] [--no-search] [--no-s
 grokwire feeds
 grokwire config init
 grokwire watch --once
-grokwire post draft
+grokwire post draft [--no-ai-review]
+grokwire post ai-review [ID ...] [--force] [--dry-run]
 grokwire post list
 grokwire post review
 grokwire post approve ID
@@ -415,3 +416,13 @@ examples/grokwire.config.json
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## AI pre-check (advisory)
+
+When `xai-sdk` is installed (`pip install -e '.[ai]'`) and `XAI_API_KEY` is set, every new draft from `post draft`, `watch` and `reply draft` gets a second Grok call (`src/grokwire/ai.py`, structured output). It compares the draft with its source and with what was already posted or dropped, and saves an `ai_review` note on the queue item: a verdict (`ok` or `warn`), flags (`duplicate`, `blocked_brand` for Rivian or Lucid, `off_topic`, `unsupported_claims`) and a one-sentence reason. `grokwire post list` and `post review` show it.
+
+It is advice only. It never blocks, edits, approves or posts, and `check_post` plus your approval stay the final gates. With no key, no SDK or an API error, the review is skipped and drafting works as before.
+
+- Review drafts already in the queue: `grokwire post ai-review` (all pending) or `grokwire post ai-review ID`. Add `--force` to redo one, `--dry-run` to not save.
+- Turn it off: `--no-ai-review` on a command, or `"ai_review": {"enabled": false}` in the config.
+- Model: `XAI_MODEL`, default the same as the rest of GrokWire.

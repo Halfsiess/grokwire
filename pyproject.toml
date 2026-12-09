@@ -7,6 +7,10 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = []
 
+[project.optional-dependencies]
+# Advisory Grok pre-check of drafts (grokwire.ai). Without it the check is skipped.
+ai = ["xai-sdk>=1.21,<2"]
+
 [project.urls]
 Homepage = "https://github.com/Halfsiess/grokwire"
 
